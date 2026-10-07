@@ -3,7 +3,6 @@
 package model
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"strconv"
@@ -36,23 +35,23 @@ type APITokenWithSecret struct {
 }
 
 type AgentConfig struct {
-	Model             string           `json:"model"`
-	MaxTokens         *int             `json:"maxTokens,omitempty"`
-	Temperature       *float64         `json:"temperature,omitempty"`
-	TopK              *int             `json:"topK,omitempty"`
-	TopP              *float64         `json:"topP,omitempty"`
-	MinLength         *int             `json:"minLength,omitempty"`
-	MaxLength         *int             `json:"maxLength,omitempty"`
-	RepetitionPenalty *float64         `json:"repetitionPenalty,omitempty"`
-	FrequencyPenalty  *float64         `json:"frequencyPenalty,omitempty"`
-	PresencePenalty   *float64         `json:"presencePenalty,omitempty"`
-	MinP              *float64         `json:"minP,omitempty"`
-	N                 *int             `json:"n,omitempty"`
-	JSON              *bool            `json:"json,omitempty"`
-	ResponseMimeType  *string          `json:"responseMimeType,omitempty"`
-	Reasoning         *ReasoningConfig `json:"reasoning,omitempty"`
-	Price             *ModelPrice      `json:"price,omitempty"`
-	ExtraBody         map[string]any   `json:"extraBody,omitempty"`
+	Model             string                 `json:"model"`
+	MaxTokens         *int                   `json:"maxTokens,omitempty"`
+	Temperature       *float64               `json:"temperature,omitempty"`
+	TopK              *int                   `json:"topK,omitempty"`
+	TopP              *float64               `json:"topP,omitempty"`
+	MinLength         *int                   `json:"minLength,omitempty"`
+	MaxLength         *int                   `json:"maxLength,omitempty"`
+	RepetitionPenalty *float64               `json:"repetitionPenalty,omitempty"`
+	FrequencyPenalty  *float64               `json:"frequencyPenalty,omitempty"`
+	PresencePenalty   *float64               `json:"presencePenalty,omitempty"`
+	MinP              *float64               `json:"minP,omitempty"`
+	N                 *int                   `json:"n,omitempty"`
+	JSON              *bool                  `json:"json,omitempty"`
+	ResponseMimeType  *string                `json:"responseMimeType,omitempty"`
+	Reasoning         *ReasoningConfig       `json:"reasoning,omitempty"`
+	Price             *ModelPrice            `json:"price,omitempty"`
+	ExtraBody         map[string]interface{} `json:"extraBody,omitempty"`
 }
 
 type AgentLog struct {
@@ -161,6 +160,15 @@ type CreateKnowledgeDocumentInput struct {
 	GuideType   *KnowledgeGuideType  `json:"guideType,omitempty"`
 	AnswerType  *KnowledgeAnswerType `json:"answerType,omitempty"`
 	CodeLang    *string              `json:"codeLang,omitempty"`
+}
+
+type CreateReportInput struct {
+	TemplateKey            *string `json:"templateKey,omitempty"`
+	ProviderName           *string `json:"providerName,omitempty"`
+	Title                  *string `json:"title,omitempty"`
+	AdditionalInstructions *string `json:"additionalInstructions,omitempty"`
+	ControlBudgetSeconds   *int    `json:"controlBudgetSeconds,omitempty"`
+	ContentBudgetSeconds   *int    `json:"contentBudgetSeconds,omitempty"`
 }
 
 type DailyFlowsStats struct {
@@ -455,6 +463,76 @@ type ReasoningConfig struct {
 	MaxTokens *int             `json:"maxTokens,omitempty"`
 }
 
+type Report struct {
+	ID                     int64            `json:"id"`
+	FlowID                 int64            `json:"flowId"`
+	UserID                 int64            `json:"userId"`
+	Status                 ReportStatusType `json:"status"`
+	Title                  string           `json:"title"`
+	TemplateKey            string           `json:"templateKey"`
+	TemplateLabel          string           `json:"templateLabel"`
+	ProviderName           string           `json:"providerName"`
+	ProviderType           ProviderType     `json:"providerType"`
+	Language               string           `json:"language"`
+	AdditionalInstructions *string          `json:"additionalInstructions,omitempty"`
+	ControlBudgetSeconds   int              `json:"controlBudgetSeconds"`
+	ContentBudgetSeconds   int              `json:"contentBudgetSeconds"`
+	ControlUsedSeconds     float64          `json:"controlUsedSeconds"`
+	ContentUsedSeconds     float64          `json:"contentUsedSeconds"`
+	SectionsEstimate       int              `json:"sectionsEstimate"`
+	SectionsTotal          int              `json:"sectionsTotal"`
+	SectionsDone           int              `json:"sectionsDone"`
+	TokensIn               int              `json:"tokensIn"`
+	TokensOut              int              `json:"tokensOut"`
+	Error                  *string          `json:"error,omitempty"`
+	CreatedAt              time.Time        `json:"createdAt"`
+	UpdatedAt              time.Time        `json:"updatedAt"`
+	FinishedAt             *time.Time       `json:"finishedAt,omitempty"`
+}
+
+type ReportLog struct {
+	ID        int64                  `json:"id"`
+	ReportID  int64                  `json:"reportId"`
+	SectionID *int64                 `json:"sectionId,omitempty"`
+	Kind      ReportLogKind          `json:"kind"`
+	Message   string                 `json:"message"`
+	Payload   map[string]interface{} `json:"payload,omitempty"`
+	CreatedAt time.Time              `json:"createdAt"`
+}
+
+type ReportSection struct {
+	ID              int64                   `json:"id"`
+	ReportID        int64                   `json:"reportId"`
+	ParentID        *int64                  `json:"parentId,omitempty"`
+	Position        int                     `json:"position"`
+	Key             string                  `json:"key"`
+	Kind            ReportSectionKind       `json:"kind"`
+	Title           string                  `json:"title"`
+	Status          ReportSectionStatusType `json:"status"`
+	Content         string                  `json:"content"`
+	Instructions    *string                 `json:"instructions,omitempty"`
+	Variables       []*ReportVariable       `json:"variables"`
+	Warnings        []string                `json:"warnings,omitempty"`
+	Hidden          bool                    `json:"hidden"`
+	TokensIn        int                     `json:"tokensIn"`
+	TokensOut       int                     `json:"tokensOut"`
+	DurationSeconds float64                 `json:"durationSeconds"`
+	CreatedAt       time.Time               `json:"createdAt"`
+	UpdatedAt       time.Time               `json:"updatedAt"`
+}
+
+type ReportSectionInput struct {
+	Title        string   `json:"title"`
+	Instructions *string  `json:"instructions,omitempty"`
+	Variables    *string  `json:"variables,omitempty"`
+	Warnings     []string `json:"warnings,omitempty"`
+}
+
+type ReportVariable struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
 type Screenshot struct {
 	ID        int64     `json:"id"`
 	FlowID    int64     `json:"flowId"`
@@ -485,6 +563,7 @@ type Settings struct {
 	DockerInside       bool   `json:"dockerInside"`
 	IsDevelopMode      bool   `json:"isDevelopMode"`
 	AssistantUseAgents bool   `json:"assistantUseAgents"`
+	ReportsEnabled     bool   `json:"reportsEnabled"`
 }
 
 type Subscription struct {
@@ -716,7 +795,7 @@ func (e AgentConfigType) String() string {
 	return string(e)
 }
 
-func (e *AgentConfigType) UnmarshalGQL(v any) error {
+func (e *AgentConfigType) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -731,20 +810,6 @@ func (e *AgentConfigType) UnmarshalGQL(v any) error {
 
 func (e AgentConfigType) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *AgentConfigType) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e AgentConfigType) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type AgentType string
@@ -797,7 +862,7 @@ func (e AgentType) String() string {
 	return string(e)
 }
 
-func (e *AgentType) UnmarshalGQL(v any) error {
+func (e *AgentType) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -812,20 +877,6 @@ func (e *AgentType) UnmarshalGQL(v any) error {
 
 func (e AgentType) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *AgentType) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e AgentType) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type KnowledgeAnswerType string
@@ -858,7 +909,7 @@ func (e KnowledgeAnswerType) String() string {
 	return string(e)
 }
 
-func (e *KnowledgeAnswerType) UnmarshalGQL(v any) error {
+func (e *KnowledgeAnswerType) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -873,20 +924,6 @@ func (e *KnowledgeAnswerType) UnmarshalGQL(v any) error {
 
 func (e KnowledgeAnswerType) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *KnowledgeAnswerType) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e KnowledgeAnswerType) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type KnowledgeDocType string
@@ -915,7 +952,7 @@ func (e KnowledgeDocType) String() string {
 	return string(e)
 }
 
-func (e *KnowledgeDocType) UnmarshalGQL(v any) error {
+func (e *KnowledgeDocType) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -930,20 +967,6 @@ func (e *KnowledgeDocType) UnmarshalGQL(v any) error {
 
 func (e KnowledgeDocType) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *KnowledgeDocType) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e KnowledgeDocType) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type KnowledgeGuideType string
@@ -978,7 +1001,7 @@ func (e KnowledgeGuideType) String() string {
 	return string(e)
 }
 
-func (e *KnowledgeGuideType) UnmarshalGQL(v any) error {
+func (e *KnowledgeGuideType) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -993,20 +1016,6 @@ func (e *KnowledgeGuideType) UnmarshalGQL(v any) error {
 
 func (e KnowledgeGuideType) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *KnowledgeGuideType) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e KnowledgeGuideType) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type MessageLogType string
@@ -1051,7 +1060,7 @@ func (e MessageLogType) String() string {
 	return string(e)
 }
 
-func (e *MessageLogType) UnmarshalGQL(v any) error {
+func (e *MessageLogType) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -1066,20 +1075,6 @@ func (e *MessageLogType) UnmarshalGQL(v any) error {
 
 func (e MessageLogType) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *MessageLogType) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e MessageLogType) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type ModelReasoningMode string
@@ -1108,7 +1103,7 @@ func (e ModelReasoningMode) String() string {
 	return string(e)
 }
 
-func (e *ModelReasoningMode) UnmarshalGQL(v any) error {
+func (e *ModelReasoningMode) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -1123,20 +1118,6 @@ func (e *ModelReasoningMode) UnmarshalGQL(v any) error {
 
 func (e ModelReasoningMode) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *ModelReasoningMode) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e ModelReasoningMode) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type PromptType string
@@ -1237,7 +1218,7 @@ func (e PromptType) String() string {
 	return string(e)
 }
 
-func (e *PromptType) UnmarshalGQL(v any) error {
+func (e *PromptType) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -1252,20 +1233,6 @@ func (e *PromptType) UnmarshalGQL(v any) error {
 
 func (e PromptType) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *PromptType) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e PromptType) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type PromptValidationErrorType string
@@ -1300,7 +1267,7 @@ func (e PromptValidationErrorType) String() string {
 	return string(e)
 }
 
-func (e *PromptValidationErrorType) UnmarshalGQL(v any) error {
+func (e *PromptValidationErrorType) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -1315,20 +1282,6 @@ func (e *PromptValidationErrorType) UnmarshalGQL(v any) error {
 
 func (e PromptValidationErrorType) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *PromptValidationErrorType) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e PromptValidationErrorType) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type ProviderType string
@@ -1377,7 +1330,7 @@ func (e ProviderType) String() string {
 	return string(e)
 }
 
-func (e *ProviderType) UnmarshalGQL(v any) error {
+func (e *ProviderType) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -1392,20 +1345,6 @@ func (e *ProviderType) UnmarshalGQL(v any) error {
 
 func (e ProviderType) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *ProviderType) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e ProviderType) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type ReasoningEffort string
@@ -1440,7 +1379,7 @@ func (e ReasoningEffort) String() string {
 	return string(e)
 }
 
-func (e *ReasoningEffort) UnmarshalGQL(v any) error {
+func (e *ReasoningEffort) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -1455,20 +1394,6 @@ func (e *ReasoningEffort) UnmarshalGQL(v any) error {
 
 func (e ReasoningEffort) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *ReasoningEffort) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e ReasoningEffort) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type ReasoningMode string
@@ -1497,7 +1422,7 @@ func (e ReasoningMode) String() string {
 	return string(e)
 }
 
-func (e *ReasoningMode) UnmarshalGQL(v any) error {
+func (e *ReasoningMode) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -1514,18 +1439,192 @@ func (e ReasoningMode) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
 }
 
-func (e *ReasoningMode) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
+type ReportLogKind string
+
+const (
+	ReportLogKindControl ReportLogKind = "control"
+	ReportLogKindSection ReportLogKind = "section"
+	ReportLogKindNote    ReportLogKind = "note"
+	ReportLogKindError   ReportLogKind = "error"
+	ReportLogKindStatus  ReportLogKind = "status"
+)
+
+var AllReportLogKind = []ReportLogKind{
+	ReportLogKindControl,
+	ReportLogKindSection,
+	ReportLogKindNote,
+	ReportLogKindError,
+	ReportLogKindStatus,
 }
 
-func (e ReasoningMode) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
+func (e ReportLogKind) IsValid() bool {
+	switch e {
+	case ReportLogKindControl, ReportLogKindSection, ReportLogKindNote, ReportLogKindError, ReportLogKindStatus:
+		return true
+	}
+	return false
+}
+
+func (e ReportLogKind) String() string {
+	return string(e)
+}
+
+func (e *ReportLogKind) UnmarshalGQL(v interface{}) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = ReportLogKind(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid ReportLogKind", str)
+	}
+	return nil
+}
+
+func (e ReportLogKind) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type ReportSectionKind string
+
+const (
+	ReportSectionKindLlm       ReportSectionKind = "llm"
+	ReportSectionKindAggregate ReportSectionKind = "aggregate"
+	ReportSectionKindComposed  ReportSectionKind = "composed"
+)
+
+var AllReportSectionKind = []ReportSectionKind{
+	ReportSectionKindLlm,
+	ReportSectionKindAggregate,
+	ReportSectionKindComposed,
+}
+
+func (e ReportSectionKind) IsValid() bool {
+	switch e {
+	case ReportSectionKindLlm, ReportSectionKindAggregate, ReportSectionKindComposed:
+		return true
+	}
+	return false
+}
+
+func (e ReportSectionKind) String() string {
+	return string(e)
+}
+
+func (e *ReportSectionKind) UnmarshalGQL(v interface{}) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = ReportSectionKind(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid ReportSectionKind", str)
+	}
+	return nil
+}
+
+func (e ReportSectionKind) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type ReportSectionStatusType string
+
+const (
+	ReportSectionStatusTypeQueued     ReportSectionStatusType = "queued"
+	ReportSectionStatusTypeWriting    ReportSectionStatusType = "writing"
+	ReportSectionStatusTypeDone       ReportSectionStatusType = "done"
+	ReportSectionStatusTypeFailed     ReportSectionStatusType = "failed"
+	ReportSectionStatusTypeSkipped    ReportSectionStatusType = "skipped"
+	ReportSectionStatusTypeNotWritten ReportSectionStatusType = "not_written"
+)
+
+var AllReportSectionStatusType = []ReportSectionStatusType{
+	ReportSectionStatusTypeQueued,
+	ReportSectionStatusTypeWriting,
+	ReportSectionStatusTypeDone,
+	ReportSectionStatusTypeFailed,
+	ReportSectionStatusTypeSkipped,
+	ReportSectionStatusTypeNotWritten,
+}
+
+func (e ReportSectionStatusType) IsValid() bool {
+	switch e {
+	case ReportSectionStatusTypeQueued, ReportSectionStatusTypeWriting, ReportSectionStatusTypeDone, ReportSectionStatusTypeFailed, ReportSectionStatusTypeSkipped, ReportSectionStatusTypeNotWritten:
+		return true
+	}
+	return false
+}
+
+func (e ReportSectionStatusType) String() string {
+	return string(e)
+}
+
+func (e *ReportSectionStatusType) UnmarshalGQL(v interface{}) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = ReportSectionStatusType(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid ReportSectionStatusType", str)
+	}
+	return nil
+}
+
+func (e ReportSectionStatusType) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type ReportStatusType string
+
+const (
+	ReportStatusTypeCreated    ReportStatusType = "created"
+	ReportStatusTypePlanning   ReportStatusType = "planning"
+	ReportStatusTypeGenerating ReportStatusType = "generating"
+	ReportStatusTypeCompleted  ReportStatusType = "completed"
+	ReportStatusTypeFailed     ReportStatusType = "failed"
+	ReportStatusTypeCanceled   ReportStatusType = "canceled"
+)
+
+var AllReportStatusType = []ReportStatusType{
+	ReportStatusTypeCreated,
+	ReportStatusTypePlanning,
+	ReportStatusTypeGenerating,
+	ReportStatusTypeCompleted,
+	ReportStatusTypeFailed,
+	ReportStatusTypeCanceled,
+}
+
+func (e ReportStatusType) IsValid() bool {
+	switch e {
+	case ReportStatusTypeCreated, ReportStatusTypePlanning, ReportStatusTypeGenerating, ReportStatusTypeCompleted, ReportStatusTypeFailed, ReportStatusTypeCanceled:
+		return true
+	}
+	return false
+}
+
+func (e ReportStatusType) String() string {
+	return string(e)
+}
+
+func (e *ReportStatusType) UnmarshalGQL(v interface{}) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = ReportStatusType(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid ReportStatusType", str)
+	}
+	return nil
+}
+
+func (e ReportStatusType) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
 }
 
 type ResultFormat string
@@ -1554,7 +1653,7 @@ func (e ResultFormat) String() string {
 	return string(e)
 }
 
-func (e *ResultFormat) UnmarshalGQL(v any) error {
+func (e *ResultFormat) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -1569,20 +1668,6 @@ func (e *ResultFormat) UnmarshalGQL(v any) error {
 
 func (e ResultFormat) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *ResultFormat) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e ResultFormat) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type ResultType string
@@ -1609,7 +1694,7 @@ func (e ResultType) String() string {
 	return string(e)
 }
 
-func (e *ResultType) UnmarshalGQL(v any) error {
+func (e *ResultType) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -1626,18 +1711,45 @@ func (e ResultType) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
 }
 
-func (e *ResultType) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
+type SectionDirection string
+
+const (
+	SectionDirectionUp   SectionDirection = "up"
+	SectionDirectionDown SectionDirection = "down"
+)
+
+var AllSectionDirection = []SectionDirection{
+	SectionDirectionUp,
+	SectionDirectionDown,
 }
 
-func (e ResultType) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
+func (e SectionDirection) IsValid() bool {
+	switch e {
+	case SectionDirectionUp, SectionDirectionDown:
+		return true
+	}
+	return false
+}
+
+func (e SectionDirection) String() string {
+	return string(e)
+}
+
+func (e *SectionDirection) UnmarshalGQL(v interface{}) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = SectionDirection(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid SectionDirection", str)
+	}
+	return nil
+}
+
+func (e SectionDirection) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
 }
 
 type StatusType string
@@ -1670,7 +1782,7 @@ func (e StatusType) String() string {
 	return string(e)
 }
 
-func (e *StatusType) UnmarshalGQL(v any) error {
+func (e *StatusType) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -1685,20 +1797,6 @@ func (e *StatusType) UnmarshalGQL(v any) error {
 
 func (e StatusType) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *StatusType) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e StatusType) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type TerminalLogType string
@@ -1727,7 +1825,7 @@ func (e TerminalLogType) String() string {
 	return string(e)
 }
 
-func (e *TerminalLogType) UnmarshalGQL(v any) error {
+func (e *TerminalLogType) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -1742,20 +1840,6 @@ func (e *TerminalLogType) UnmarshalGQL(v any) error {
 
 func (e TerminalLogType) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *TerminalLogType) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e TerminalLogType) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type TerminalType string
@@ -1782,7 +1866,7 @@ func (e TerminalType) String() string {
 	return string(e)
 }
 
-func (e *TerminalType) UnmarshalGQL(v any) error {
+func (e *TerminalType) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -1797,20 +1881,6 @@ func (e *TerminalType) UnmarshalGQL(v any) error {
 
 func (e TerminalType) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *TerminalType) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e TerminalType) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type TokenStatus string
@@ -1839,7 +1909,7 @@ func (e TokenStatus) String() string {
 	return string(e)
 }
 
-func (e *TokenStatus) UnmarshalGQL(v any) error {
+func (e *TokenStatus) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -1854,20 +1924,6 @@ func (e *TokenStatus) UnmarshalGQL(v any) error {
 
 func (e TokenStatus) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *TokenStatus) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e TokenStatus) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type ToolCallStatus string
@@ -1898,7 +1954,7 @@ func (e ToolCallStatus) String() string {
 	return string(e)
 }
 
-func (e *ToolCallStatus) UnmarshalGQL(v any) error {
+func (e *ToolCallStatus) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -1913,20 +1969,6 @@ func (e *ToolCallStatus) UnmarshalGQL(v any) error {
 
 func (e ToolCallStatus) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *ToolCallStatus) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e ToolCallStatus) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type UpdateState string
@@ -1961,7 +2003,7 @@ func (e UpdateState) String() string {
 	return string(e)
 }
 
-func (e *UpdateState) UnmarshalGQL(v any) error {
+func (e *UpdateState) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -1976,20 +2018,6 @@ func (e *UpdateState) UnmarshalGQL(v any) error {
 
 func (e UpdateState) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *UpdateState) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e UpdateState) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type UsageStatsPeriod string
@@ -2018,7 +2046,7 @@ func (e UsageStatsPeriod) String() string {
 	return string(e)
 }
 
-func (e *UsageStatsPeriod) UnmarshalGQL(v any) error {
+func (e *UsageStatsPeriod) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -2033,20 +2061,6 @@ func (e *UsageStatsPeriod) UnmarshalGQL(v any) error {
 
 func (e UsageStatsPeriod) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *UsageStatsPeriod) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e UsageStatsPeriod) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
 
 type VectorStoreAction string
@@ -2073,7 +2087,7 @@ func (e VectorStoreAction) String() string {
 	return string(e)
 }
 
-func (e *VectorStoreAction) UnmarshalGQL(v any) error {
+func (e *VectorStoreAction) UnmarshalGQL(v interface{}) error {
 	str, ok := v.(string)
 	if !ok {
 		return fmt.Errorf("enums must be strings")
@@ -2088,18 +2102,4 @@ func (e *VectorStoreAction) UnmarshalGQL(v any) error {
 
 func (e VectorStoreAction) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
-}
-
-func (e *VectorStoreAction) UnmarshalJSON(b []byte) error {
-	s, err := strconv.Unquote(string(b))
-	if err != nil {
-		return err
-	}
-	return e.UnmarshalGQL(s)
-}
-
-func (e VectorStoreAction) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	e.MarshalGQL(&buf)
-	return buf.Bytes(), nil
 }
