@@ -185,6 +185,7 @@ type flowToolsExecutor struct {
 	skillStoreRaw  *skills.Store
 	skillStore     SkillStore
 	skillPacks     []string
+	skillsDisabled bool
 	graphitiClient *graphiti.Client
 	image          string
 	docker         docker.DockerClient
@@ -353,6 +354,11 @@ type FlowToolsExecutor interface {
 	// SkillPacks returns that selection, so the prompt builder can restrict the
 	// catalogue built outside this executor.
 	SkillPacks() []string
+	// SetSkillsEnabled is the per-flow switch of the A/B benchmark: false removes
+	// the catalogue, the skill tools and the legacy skill suggestions.
+	SetSkillsEnabled(enabled bool)
+	// SkillsEnabled reports that switch to the prompt builder.
+	SkillsEnabled() bool
 
 	Prepare(ctx context.Context) error
 	Release(ctx context.Context) error
@@ -471,6 +477,24 @@ func (fte *flowToolsExecutor) SkillPacks() []string {
 	return fte.skillPacks
 }
 
+func (fte *flowToolsExecutor) SetSkillsEnabled(enabled bool) {
+	fte.skillsDisabled = !enabled
+}
+
+func (fte *flowToolsExecutor) SkillsEnabled() bool {
+	return !fte.skillsDisabled
+}
+
+// activeSkillStore is the store the tools and the legacy aliases may read. A
+// disabled flow gets nil, which removes the skill tools, the surfacer and the
+// <relevant_skills> suggestions from the legacy knowledge tools.
+func (fte *flowToolsExecutor) activeSkillStore() SkillStore {
+	if fte.skillsDisabled {
+		return nil
+	}
+	return fte.skillStore
+}
+
 // scopedSkillStore wraps the flow store in the pack selection, or returns it
 // untouched when the flow selects no pack.
 func (fte *flowToolsExecutor) scopedSkillStore() SkillStore {
@@ -484,7 +508,8 @@ func (fte *flowToolsExecutor) scopedSkillStore() SkillStore {
 }
 
 func (fte *flowToolsExecutor) skillTool(taskID, subtaskID *int64) Tool {
-	if fte.skillStore == nil {
+	store := fte.activeSkillStore()
+	if store == nil {
 		return nil
 	}
 
@@ -496,7 +521,7 @@ func (fte *flowToolsExecutor) skillTool(taskID, subtaskID *int64) Tool {
 	)
 
 	return NewSkillTool(
-		fte.userID, fte.flowID, taskID, subtaskID, fte.skillStore, fte.vslp, fte.replacer,
+		fte.userID, fte.flowID, taskID, subtaskID, store, fte.vslp, fte.replacer,
 		WithSkillMaterializer(materializer),
 	)
 }
@@ -504,7 +529,8 @@ func (fte *flowToolsExecutor) skillTool(taskID, subtaskID *int64) Tool {
 // skillSurface builds the flow scoped surfacer once. It is nil when the skills
 // store or the detector configuration is unavailable, which disables the hint.
 func (fte *flowToolsExecutor) skillSurface() skillSurfacing {
-	if fte.skillStore == nil {
+	store := fte.activeSkillStore()
+	if store == nil {
 		return nil
 	}
 
@@ -515,7 +541,7 @@ func (fte *flowToolsExecutor) skillSurface() skillSurfacing {
 			return
 		}
 
-		fte.skillSurfacer = newSkillSurfacer(fte.userID, fte.skillStore, detector)
+		fte.skillSurfacer = newSkillSurfacer(fte.userID, store, detector)
 	})
 
 	return fte.skillSurfacer
@@ -1034,7 +1060,7 @@ func (fte *flowToolsExecutor) GetAssistantExecutor(cfg AssistantExecutorConfig) 
 			fte.vslp,
 			fte.knp,
 			WithSharedKnowledgeSearch(fte.cfg.KnowledgeSharedSearch),
-			WithSkillSearcher(fte.skillStore),
+			WithSkillSearcher(fte.activeSkillStore()),
 		)
 		if guide.IsAvailable() {
 			definitions = append(definitions, registryDefinitions[SearchGuideToolName])
@@ -1051,7 +1077,7 @@ func (fte *flowToolsExecutor) GetAssistantExecutor(cfg AssistantExecutorConfig) 
 			fte.vslp,
 			fte.knp,
 			WithSharedKnowledgeSearch(fte.cfg.KnowledgeSharedSearch),
-			WithSkillSearcher(fte.skillStore),
+			WithSkillSearcher(fte.activeSkillStore()),
 		)
 		if search.IsAvailable() {
 			definitions = append(definitions, registryDefinitions[SearchAnswerToolName])
@@ -1068,7 +1094,7 @@ func (fte *flowToolsExecutor) GetAssistantExecutor(cfg AssistantExecutorConfig) 
 			fte.vslp,
 			fte.knp,
 			WithSharedKnowledgeSearch(fte.cfg.KnowledgeSharedSearch),
-			WithSkillSearcher(fte.skillStore),
+			WithSkillSearcher(fte.activeSkillStore()),
 		)
 		if code.IsAvailable() {
 			definitions = append(definitions, registryDefinitions[SearchCodeToolName])
@@ -1299,7 +1325,7 @@ func (fte *flowToolsExecutor) GetInstallerExecutor(cfg InstallerExecutorConfig) 
 		fte.vslp,
 		fte.knp,
 		WithSharedKnowledgeSearch(fte.cfg.KnowledgeSharedSearch),
-		WithSkillSearcher(fte.skillStore),
+		WithSkillSearcher(fte.activeSkillStore()),
 	)
 	if guide.IsAvailable() {
 		ce.definitions = append(ce.definitions, registryDefinitions[StoreGuideToolName])
@@ -1413,7 +1439,7 @@ func (fte *flowToolsExecutor) GetCoderExecutor(cfg CoderExecutorConfig) (Context
 		fte.vslp,
 		fte.knp,
 		WithSharedKnowledgeSearch(fte.cfg.KnowledgeSharedSearch),
-		WithSkillSearcher(fte.skillStore),
+		WithSkillSearcher(fte.activeSkillStore()),
 	)
 	if code.IsAvailable() {
 		ce.definitions = append(ce.definitions, registryDefinitions[SearchCodeToolName])
@@ -1545,7 +1571,7 @@ func (fte *flowToolsExecutor) GetPentesterExecutor(cfg PentesterExecutorConfig) 
 		fte.vslp,
 		fte.knp,
 		WithSharedKnowledgeSearch(fte.cfg.KnowledgeSharedSearch),
-		WithSkillSearcher(fte.skillStore),
+		WithSkillSearcher(fte.activeSkillStore()),
 	)
 	if guide.IsAvailable() {
 		ce.definitions = append(ce.definitions, registryDefinitions[StoreGuideToolName])
@@ -1644,7 +1670,7 @@ func (fte *flowToolsExecutor) GetSearcherExecutor(cfg SearcherExecutorConfig) (C
 		fte.vslp,
 		fte.knp,
 		WithSharedKnowledgeSearch(fte.cfg.KnowledgeSharedSearch),
-		WithSkillSearcher(fte.skillStore),
+		WithSkillSearcher(fte.activeSkillStore()),
 	)
 	if search.IsAvailable() {
 		ce.definitions = append(ce.definitions, registryDefinitions[SearchAnswerToolName])

@@ -83,11 +83,12 @@ func (f Flow) Validate(db *gorm.DB) {
 // CreateFlow is model to contain flow creation paylaod
 // nolint:lll
 type CreateFlow struct {
-	Input        string           `form:"input" json:"input" validate:"required" example:"user input for first task in the flow"`
-	Provider     string           `form:"provider" json:"provider" validate:"required" example:"openai"`
-	Functions    *tools.Functions `form:"functions,omitempty" json:"functions,omitempty" validate:"omitempty,valid"`
-	ResourceIDs  []uint64         `form:"resource_ids,omitempty" json:"resource_ids,omitempty" validate:"omitempty,max=10000" swaggertype:"array,integer"`
-	SkillPackIDs []string         `form:"skill_pack_ids,omitempty" json:"skill_pack_ids,omitempty" validate:"omitempty" swaggertype:"array,string" example:"a3f1c2d4-0000-4000-8000-000000000000"`
+	Input         string           `form:"input" json:"input" validate:"required" example:"user input for first task in the flow"`
+	Provider      string           `form:"provider" json:"provider" validate:"required" example:"openai"`
+	Functions     *tools.Functions `form:"functions,omitempty" json:"functions,omitempty" validate:"omitempty,valid"`
+	ResourceIDs   []uint64         `form:"resource_ids,omitempty" json:"resource_ids,omitempty" validate:"omitempty,max=10000" swaggertype:"array,integer"`
+	SkillPackIDs  []string         `form:"skill_pack_ids,omitempty" json:"skill_pack_ids,omitempty" validate:"omitempty" swaggertype:"array,string" example:"a3f1c2d4-0000-4000-8000-000000000000"`
+	SkillsEnabled *bool            `form:"skills_enabled,omitempty" json:"skills_enabled,omitempty" validate:"omitempty" swaggertype:"boolean" example:"true"`
 }
 
 // Valid is function to control input/output data

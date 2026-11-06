@@ -9,8 +9,9 @@ import (
 
 // Event names recorded in knowledge_events for retrieval analysis.
 const (
-	EventSearched = "searched"
-	EventRead     = "read"
+	EventSearched   = "searched"
+	EventRead       = "read"
+	EventCatalogued = "catalogued"
 )
 
 // Event is one audit row. DocumentID may be empty for a search that spans

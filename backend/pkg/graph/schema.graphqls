@@ -1167,7 +1167,9 @@ type Mutation {
   # Flow management
   # skillPackIds restricts the flow to these skill packs; omit it to let the
   # flow see every pack it is allowed to read. It is the A/B control knob.
-  createFlow(modelProvider: String!, input: String!, resourceIds: [ID!], skillPackIds: [String!]): Flow!
+  # skillsEnabled is the per-flow switch: false removes the catalogue, the
+  # skill tools and the legacy skill suggestions for this flow.
+  createFlow(modelProvider: String!, input: String!, resourceIds: [ID!], skillPackIds: [String!], skillsEnabled: Boolean): Flow!
   putUserInput(flowId: ID!, input: String!, modelProvider: String, resourceIds: [ID!]): ResultType!
   stopFlow(flowId: ID!): ResultType!
   finishFlow(flowId: ID!): ResultType!
