@@ -90,6 +90,9 @@ type newFlowWorkerCtx struct {
 	// skillPackIDs restricts the flow to these packs when it is created. An
 	// empty slice keeps the whole visible catalogue.
 	skillPackIDs []uuid.UUID
+	// skillsEnabled is the per-flow A/B switch. False removes the catalogue,
+	// the skill tools and the legacy skill suggestions for this flow.
+	skillsEnabled bool
 
 	flowWorkerCtx
 }
@@ -158,6 +161,7 @@ func reserveFlow(ctx context.Context, fwc newFlowWorkerCtx) (database.Flow, erro
 		Functions:          []byte("{}"),
 		UserID:             fwc.userID,
 		SkillPackIds:       nonNilPackIDs(fwc.skillPackIDs),
+		SkillsEnabled:      fwc.skillsEnabled,
 	})
 	if err != nil {
 		obs.LogErrorOrCancel(logrus.WithContext(ctx), err, "failed to create flow in DB")
@@ -286,6 +290,7 @@ func buildFlowWorker(
 	executor.SetImage(flowProvider.Image())
 	executor.SetEmbedder(flowProvider.Embedder())
 	executor.SetSkillPacks(skillPackIDs(flow.SkillPackIds))
+	executor.SetSkillsEnabled(flow.SkillsEnabled)
 	executor.SetScreenshotProvider(workers.sw)
 	executor.SetAgentLogProvider(workers.alw)
 	executor.SetMsgLogProvider(workers.mlw)
@@ -455,6 +460,7 @@ func LoadFlowWorker(ctx context.Context, flow database.Flow, fwc flowWorkerCtx) 
 	executor.SetImage(flowProvider.Image())
 	executor.SetEmbedder(flowProvider.Embedder())
 	executor.SetSkillPacks(skillPackIDs(flow.SkillPackIds))
+	executor.SetSkillsEnabled(flow.SkillsEnabled)
 	executor.SetScreenshotProvider(workers.sw)
 	executor.SetAgentLogProvider(workers.alw)
 	executor.SetMsgLogProvider(workers.mlw)

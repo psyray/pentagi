@@ -30,6 +30,15 @@ type flows struct {
 	Total uint64        `json:"total"`
 }
 
+// skillsEnabled resolves the per-flow skills switch, defaulting to enabled when
+// the client does not send it.
+func skillsEnabled(v *bool) bool {
+	if v == nil {
+		return true
+	}
+	return *v
+}
+
 type flowsGrouped struct {
 	Grouped []string `json:"grouped"`
 	Total   uint64   `json:"total"`
@@ -378,7 +387,7 @@ func (s *FlowService) CreateFlow(c *gin.Context) {
 		return
 	}
 
-	flowID, err := s.fc.CreateFlow(c, int64(uid), createFlow.Input, prvname, prvtype, createFlow.Functions, dbResources, skillPacks)
+	flowID, err := s.fc.CreateFlow(c, int64(uid), createFlow.Input, prvname, prvtype, createFlow.Functions, dbResources, skillPacks, skillsEnabled(createFlow.SkillsEnabled))
 	if err != nil {
 		logger.FromContext(c).WithError(err).Errorf("error creating flow")
 		response.Error(c, response.ErrInternal, err)

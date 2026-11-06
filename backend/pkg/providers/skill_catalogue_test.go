@@ -40,3 +40,15 @@ func TestSkillCatalogueText_IsEmptyWithoutAPool(t *testing.T) {
 	assert.Empty(t, fp.skillCatalogueText(t.Context()))
 	assert.Empty(t, fp.skillCatalogueHash)
 }
+
+type fixedSkillSwitch bool
+
+func (f fixedSkillSwitch) SkillsEnabled() bool { return bool(f) }
+
+func TestSkillCatalogueAllowed_FollowsTheInstanceAndTheFlowSwitch(t *testing.T) {
+	assert.True(t, skillCatalogueAllowed(true, fixedSkillSwitch(true)))
+	assert.False(t, skillCatalogueAllowed(false, fixedSkillSwitch(true)))
+	assert.False(t, skillCatalogueAllowed(true, fixedSkillSwitch(false)))
+	assert.False(t, skillCatalogueAllowed(false, fixedSkillSwitch(false)))
+	assert.False(t, skillCatalogueAllowed(true, nil))
+}
