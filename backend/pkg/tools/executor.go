@@ -156,6 +156,7 @@ type customExecutor struct {
 	barriers    map[string]struct{}
 	summarizer  SummarizeHandler
 	surfacer    skillSurfacing
+	metaBudget  *metaBudget
 }
 
 func (ce *customExecutor) Tools() []llms.Tool {
@@ -297,6 +298,10 @@ func (ce *customExecutor) Execute(
 	var raw any
 	if err := json.Unmarshal(args, &raw); err != nil {
 		return fmt.Sprintf("failed to unmarshal '%s' tool call arguments: %v: fix it", name, err), nil
+	}
+
+	if ce.metaBudget != nil {
+		handler = ce.metaBudget.wrap(name, args, handler)
 	}
 
 	toolType := GetToolType(name)

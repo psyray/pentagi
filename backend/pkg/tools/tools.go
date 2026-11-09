@@ -196,6 +196,7 @@ type flowToolsExecutor struct {
 
 	definitions map[string]llms.FunctionDefinition
 	handlers    map[string]ExecutorHandler
+	metaBudget  *metaBudget
 
 	// The detector and the surfacer are flow scoped: the "already surfaced"
 	// set must not leak between flows.
@@ -418,6 +419,7 @@ func NewFlowToolsExecutor(
 		cfg:         cfg,
 		flowID:      flowID,
 		userID:      userID,
+		metaBudget:  newMetaBudget(cfg),
 		definitions: make(map[string]llms.FunctionDefinition),
 		handlers:    make(map[string]ExecutorHandler),
 	}, nil
@@ -947,6 +949,7 @@ func (fte *flowToolsExecutor) GetCustomExecutor(cfg CustomExecutorConfig) (Conte
 	return &customExecutor{
 		userID:      fte.userID,
 		flowID:      fte.flowID,
+		metaBudget:  fte.metaBudget,
 		taskID:      cfg.TaskID,
 		subtaskID:   cfg.SubtaskID,
 		mlp:         fte.mlp,
@@ -1139,6 +1142,7 @@ func (fte *flowToolsExecutor) GetAssistantExecutor(cfg AssistantExecutorConfig) 
 	ce := &customExecutor{
 		userID:      fte.userID,
 		flowID:      fte.flowID,
+		metaBudget:  fte.metaBudget,
 		mlp:         fte.mlp,
 		tclp:        fte.tclp,
 		replacer:    fte.replacer,
@@ -1186,16 +1190,17 @@ func (fte *flowToolsExecutor) GetPrimaryExecutor(cfg PrimaryExecutorConfig) (Con
 	}
 
 	ce := &customExecutor{
-		userID:    fte.userID,
-		flowID:    fte.flowID,
-		taskID:    &cfg.TaskID,
-		subtaskID: &cfg.SubtaskID,
-		mlp:       fte.mlp,
-		tclp:      fte.tclp,
-		replacer:  fte.replacer,
-		vslp:      fte.vslp,
-		db:        fte.db,
-		store:     fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     &cfg.TaskID,
+		subtaskID:  &cfg.SubtaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[FinalyToolName],
 			registryDefinitions[AdviceToolName],
@@ -1266,16 +1271,17 @@ func (fte *flowToolsExecutor) GetInstallerExecutor(cfg InstallerExecutorConfig) 
 	)
 
 	ce := &customExecutor{
-		userID:    fte.userID,
-		flowID:    fte.flowID,
-		taskID:    cfg.TaskID,
-		subtaskID: cfg.SubtaskID,
-		mlp:       fte.mlp,
-		tclp:      fte.tclp,
-		replacer:  fte.replacer,
-		vslp:      fte.vslp,
-		db:        fte.db,
-		store:     fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     cfg.TaskID,
+		subtaskID:  cfg.SubtaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[MaintenanceResultToolName],
 			registryDefinitions[AdviceToolName],
@@ -1378,16 +1384,17 @@ func (fte *flowToolsExecutor) GetCoderExecutor(cfg CoderExecutorConfig) (Context
 	)
 
 	ce := &customExecutor{
-		userID:    fte.userID,
-		flowID:    fte.flowID,
-		taskID:    cfg.TaskID,
-		subtaskID: cfg.SubtaskID,
-		mlp:       fte.mlp,
-		tclp:      fte.tclp,
-		replacer:  fte.replacer,
-		vslp:      fte.vslp,
-		db:        fte.db,
-		store:     fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     cfg.TaskID,
+		subtaskID:  cfg.SubtaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[CodeResultToolName],
 			registryDefinitions[AdviceToolName],
@@ -1508,16 +1515,17 @@ func (fte *flowToolsExecutor) GetPentesterExecutor(cfg PentesterExecutorConfig) 
 	)
 
 	ce := &customExecutor{
-		userID:    fte.userID,
-		flowID:    fte.flowID,
-		taskID:    cfg.TaskID,
-		subtaskID: cfg.SubtaskID,
-		mlp:       fte.mlp,
-		tclp:      fte.tclp,
-		replacer:  fte.replacer,
-		vslp:      fte.vslp,
-		db:        fte.db,
-		store:     fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     cfg.TaskID,
+		subtaskID:  cfg.SubtaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[HackResultToolName],
 			registryDefinitions[AdviceToolName],
@@ -1613,16 +1621,17 @@ func (fte *flowToolsExecutor) GetSearcherExecutor(cfg SearcherExecutorConfig) (C
 	}
 
 	ce := &customExecutor{
-		userID:    fte.userID,
-		flowID:    fte.flowID,
-		taskID:    cfg.TaskID,
-		subtaskID: cfg.SubtaskID,
-		mlp:       fte.mlp,
-		tclp:      fte.tclp,
-		replacer:  fte.replacer,
-		vslp:      fte.vslp,
-		db:        fte.db,
-		store:     fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     cfg.TaskID,
+		subtaskID:  cfg.SubtaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[SearchResultToolName],
 			registryDefinitions[MemoristToolName],
@@ -1711,15 +1720,16 @@ func (fte *flowToolsExecutor) GetGeneratorExecutor(cfg GeneratorExecutorConfig) 
 	)
 
 	ce := &customExecutor{
-		userID:   fte.userID,
-		flowID:   fte.flowID,
-		taskID:   &cfg.TaskID,
-		mlp:      fte.mlp,
-		tclp:     fte.tclp,
-		replacer: fte.replacer,
-		vslp:     fte.vslp,
-		db:       fte.db,
-		store:    fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     &cfg.TaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[MemoristToolName],
 			registryDefinitions[SearchToolName],
@@ -1783,15 +1793,16 @@ func (fte *flowToolsExecutor) GetRefinerExecutor(cfg RefinerExecutorConfig) (Con
 	)
 
 	ce := &customExecutor{
-		userID:   fte.userID,
-		flowID:   fte.flowID,
-		taskID:   &cfg.TaskID,
-		mlp:      fte.mlp,
-		tclp:     fte.tclp,
-		replacer: fte.replacer,
-		vslp:     fte.vslp,
-		db:       fte.db,
-		store:    fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     &cfg.TaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[MemoristToolName],
 			registryDefinitions[SearchToolName],
@@ -1851,16 +1862,17 @@ func (fte *flowToolsExecutor) GetMemoristExecutor(cfg MemoristExecutorConfig) (C
 	)
 
 	ce := &customExecutor{
-		userID:    fte.userID,
-		flowID:    fte.flowID,
-		taskID:    cfg.TaskID,
-		subtaskID: cfg.SubtaskID,
-		mlp:       fte.mlp,
-		tclp:      fte.tclp,
-		replacer:  fte.replacer,
-		vslp:      fte.vslp,
-		db:        fte.db,
-		store:     fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     cfg.TaskID,
+		subtaskID:  cfg.SubtaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[MemoristResultToolName],
 			registryDefinitions[TerminalToolName],
@@ -1926,16 +1938,17 @@ func (fte *flowToolsExecutor) GetEnricherExecutor(cfg EnricherExecutorConfig) (C
 	)
 
 	ce := &customExecutor{
-		userID:    fte.userID,
-		flowID:    fte.flowID,
-		taskID:    cfg.TaskID,
-		subtaskID: cfg.SubtaskID,
-		mlp:       fte.mlp,
-		tclp:      fte.tclp,
-		replacer:  fte.replacer,
-		vslp:      fte.vslp,
-		db:        fte.db,
-		store:     fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     cfg.TaskID,
+		subtaskID:  cfg.SubtaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[EnricherResultToolName],
 			registryDefinitions[TerminalToolName],
@@ -2002,6 +2015,7 @@ func (fte *flowToolsExecutor) GetReporterExecutor(cfg ReporterExecutorConfig) (C
 	return &customExecutor{
 		userID:      fte.userID,
 		flowID:      fte.flowID,
+		metaBudget:  fte.metaBudget,
 		taskID:      cfg.TaskID,
 		subtaskID:   cfg.SubtaskID,
 		mlp:         fte.mlp,
