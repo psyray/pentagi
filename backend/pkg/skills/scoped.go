@@ -64,6 +64,16 @@ func (s *ScopedStore) Search(ctx context.Context, userID int64, query string, fi
 	return s.inner.Search(ctx, userID, query, filter, limit)
 }
 
+// CoverageGaps keeps the pack scope: a term mentioned only by a document outside
+// the selection is still a gap for this flow.
+func (s *ScopedStore) CoverageGaps(ctx context.Context, userID int64, query string, filter Filter) ([]string, error) {
+	if s == nil {
+		return nil, fmt.Errorf("skills: the scoped store is nil")
+	}
+	filter.PackIDs = s.packs
+	return s.inner.CoverageGaps(ctx, userID, query, filter)
+}
+
 // Read refuses a document outside the selection, so an agent cannot escape the
 // scope by guessing a slug it saw somewhere else.
 func (s *ScopedStore) Read(ctx context.Context, userID int64, idOrSlug string) (*Document, []File, error) {

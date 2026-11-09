@@ -23,6 +23,7 @@ import (
 type SkillStore interface {
 	List(ctx context.Context, userID int64, filter skills.Filter) ([]skills.Document, error)
 	Search(ctx context.Context, userID int64, query string, filter skills.Filter, limit int) ([]skills.SearchHit, error)
+	CoverageGaps(ctx context.Context, userID int64, query string, filter skills.Filter) ([]string, error)
 	Read(ctx context.Context, userID int64, idOrSlug string) (*skills.Document, []skills.File, error)
 	SearchEngagements(ctx context.Context, userID int64, query skills.EngagementQuery) ([]skills.EngagementMatch, error)
 }
@@ -131,7 +132,7 @@ func (t *skillTool) Handle(ctx context.Context, name string, args json.RawMessag
 				return "", err
 			}
 			t.recordSearch(ctx, name, query, filter, hits)
-			result = formatSkillHits(hits)
+			result = t.withCoverageNote(ctx, query, filter, hits, formatSkillHits(hits))
 		} else {
 			docs, err := t.store.List(ctx, t.userID, filter)
 			if err != nil {
@@ -163,7 +164,9 @@ func (t *skillTool) Handle(ctx context.Context, name string, args json.RawMessag
 		}
 		t.recordSearch(ctx, name, action.Query, filter, hits)
 
-		result := clampKnowledgeResult(formatSkillHits(hits), DefaultResultSizeLimit)
+		result := clampKnowledgeResult(
+			t.withCoverageNote(ctx, action.Query, filter, hits, formatSkillHits(hits)),
+			DefaultResultSizeLimit)
 		t.log(ctx, name, action.Query, filter, result)
 		logger.WithFields(logrus.Fields{
 			"hits":         len(hits),
@@ -350,9 +353,11 @@ func (t *skillTool) recordRead(ctx context.Context, name string, doc *skills.Doc
 // skillHitUsage is the compact hit kept in an event: the raw query is not stored,
 // only its hash, so usage analysis never duplicates target data.
 type skillHitUsage struct {
-	Slug  string  `json:"slug"`
-	Rank  int     `json:"rank"`
-	Score float64 `json:"score"`
+	Slug       string  `json:"slug"`
+	Rank       int     `json:"rank"`
+	Score      float64 `json:"score"`
+	Similarity float64 `json:"similarity,omitempty"`
+	Lexical    bool    `json:"lexical,omitempty"`
 }
 
 func searchHitUsage(hits []skills.SearchHit) []skillHitUsage {
@@ -363,7 +368,13 @@ func searchHitUsage(hits []skills.SearchHit) []skillHitUsage {
 
 	usage := make([]skillHitUsage, 0, limit)
 	for i, hit := range hits[:limit] {
-		usage = append(usage, skillHitUsage{Slug: hit.Document.Slug, Rank: i + 1, Score: hit.Score})
+		usage = append(usage, skillHitUsage{
+			Slug:       hit.Document.Slug,
+			Rank:       i + 1,
+			Score:      hit.Score,
+			Similarity: hit.Similarity,
+			Lexical:    hit.Lexical,
+		})
 	}
 
 	return usage
@@ -420,6 +431,42 @@ func formatSkillList(documents []skills.Document) string {
 	return b.String()
 }
 
+// strongMatchSimilarity is the cosine band above which a semantic card needs no
+// coverage warning. On the dev corpus, relevant matches score from 0.49 to 0.84
+// (median 0.70) while unrelated neighbours sit around 0.59, so the warning is a
+// hint about the corpus, never a hidden filter: the cards are still returned.
+const strongMatchSimilarity = 0.60
+
+// withCoverageNote prepends a factual note when the result is weak and the query
+// asks about terms no visible document mentions. It answers the failure seen on
+// the flow 247 control run: a MinIO query was served three unrelated references,
+// and the model had no way to know the corpus simply had no entry for MinIO.
+func (t *skillTool) withCoverageNote(ctx context.Context, query string, filter skills.Filter, hits []skills.SearchHit, result string) string {
+	best := 0.0
+	for _, hit := range hits {
+		if hit.Similarity > best {
+			best = hit.Similarity
+		}
+	}
+	if best >= strongMatchSimilarity {
+		return result
+	}
+
+	gaps, err := t.store.CoverageGaps(ctx, t.userID, query, filter)
+	if err != nil || len(gaps) == 0 {
+		return result
+	}
+
+	return fmt.Sprintf("# Corpus coverage\nThe visible catalogue does not mention: %s. "+
+		"The cards below are weak neighbours from other topics; do not read them unless one excerpt names your service.\n\n",
+		strings.Join(gaps, ", ")) + result
+}
+
+// weakSkillSimilarity is the similarity below which a semantic hit is shown as
+// weak. It matches the threshold stated in the search_skills description, so the
+// model and the card never disagree.
+const weakSkillSimilarity = 0.45
+
 func formatSkillHits(hits []skills.SearchHit) string {
 	if len(hits) == 0 {
 		return "no matching skill or reference was found for this scope"
@@ -429,7 +476,7 @@ func formatSkillHits(hits []skills.SearchHit) string {
 	fmt.Fprintf(&b, "# Skill search results (%d)\n\n", len(hits))
 	for i, hit := range hits {
 		doc := hit.Document
-		fmt.Fprintf(&b, "## %d. `%s` (score %.4f)\n", i+1, doc.Slug, hit.Score)
+		fmt.Fprintf(&b, "## %d. `%s` (%s)\n", i+1, doc.Slug, hitRelevance(hit))
 		fmt.Fprintf(&b, "%s [%s/%s]\n", doc.Title, doc.Kind, doc.Status)
 		if doc.Description != "" {
 			b.WriteString(doc.Description)
@@ -447,6 +494,30 @@ func formatSkillHits(hits []skills.SearchHit) string {
 		fmt.Fprintf(&b, "Next: read_skill(slug=%q)\n\n", doc.Slug)
 	}
 	return b.String()
+}
+
+// hitRelevance renders the relevance signal of one card. Score is an RRF fusion
+// value that only orders the current result set, so it is not shown: the model
+// compares the cosine similarity with the weak-match threshold, and a lexical
+// match without similarity tells it that only a term is shared.
+func hitRelevance(hit skills.SearchHit) string {
+	label := ""
+	if hit.Similarity > 0 {
+		label = fmt.Sprintf("similarity %.2f", hit.Similarity)
+		if hit.Similarity < weakSkillSimilarity {
+			label += " (weak)"
+		}
+	}
+	if hit.Lexical {
+		if label != "" {
+			label += ", "
+		}
+		label += "keyword match"
+	}
+	if label == "" {
+		return "matched"
+	}
+	return label
 }
 
 func formatEngagementMatches(matches []skills.EngagementMatch) string {

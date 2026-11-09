@@ -44,13 +44,14 @@ type EvalOptions struct {
 
 // EvalCaseResult is the outcome of one case.
 type EvalCaseResult struct {
-	ID       string   `json:"id"`
-	Category string   `json:"category"`
-	Query    string   `json:"query"`
-	Rank     int      `json:"rank"`
-	Hits     int      `json:"hits"`
-	Empty    bool     `json:"empty"`
-	TopSlugs []string `json:"topSlugs,omitempty"`
+	ID            string   `json:"id"`
+	Category      string   `json:"category"`
+	Query         string   `json:"query"`
+	Rank          int      `json:"rank"`
+	Hits          int      `json:"hits"`
+	Empty         bool     `json:"empty"`
+	TopSimilarity float64  `json:"topSimilarity,omitempty"`
+	TopSlugs      []string `json:"topSlugs,omitempty"`
 }
 
 // EvalCategoryReport aggregates the cases of one category.
@@ -156,13 +157,14 @@ func (s *Store) Evaluate(ctx context.Context, userID int64, dataset *EvalDataset
 		}
 
 		result := EvalCaseResult{
-			ID:       current.ID,
-			Category: evalCategory(current),
-			Query:    current.Query,
-			Hits:     len(hits),
-			Empty:    len(hits) == 0,
-			Rank:     evalRank(current.Expected, hits),
-			TopSlugs: evalTopSlugs(hits, 5),
+			ID:            current.ID,
+			Category:      evalCategory(current),
+			Query:         current.Query,
+			Hits:          len(hits),
+			Empty:         len(hits) == 0,
+			Rank:          evalRank(current.Expected, hits),
+			TopSimilarity: evalTopSimilarity(hits),
+			TopSlugs:      evalTopSlugs(hits, 5),
 		}
 		report.Results = append(report.Results, result)
 	}
@@ -233,6 +235,19 @@ func evalRank(expected []string, hits []SearchHit) int {
 	}
 
 	return 0
+}
+
+// evalTopSimilarity reports the best cosine similarity of the returned set, so
+// a golden run shows both the rank and how strongly the corpus matched. It lets
+// the relevance floor be tuned on data instead of on a hunch.
+func evalTopSimilarity(hits []SearchHit) float64 {
+	best := 0.0
+	for _, hit := range hits {
+		if hit.Similarity > best {
+			best = hit.Similarity
+		}
+	}
+	return best
 }
 
 func evalTopSlugs(hits []SearchHit, limit int) []string {

@@ -373,8 +373,12 @@ func main() {
 			logrus.WithError(err).Fatal("unable to run the search")
 		}
 		for _, hit := range hits {
-			fmt.Printf("%.4f  %-10s %-60s  %s\n",
-				hit.Score, hit.Document.Kind, hit.Document.Title, hit.Excerpt)
+			lexical := ""
+			if hit.Lexical {
+				lexical = " lex"
+			}
+			fmt.Printf("%.4f  sim=%.3f%s  %-10s %-60s  %s\n",
+				hit.Score, hit.Similarity, lexical, hit.Document.Kind, hit.Document.Title, hit.Excerpt)
 		}
 	}
 
