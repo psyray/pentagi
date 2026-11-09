@@ -37,6 +37,11 @@ type CatalogueOptions struct {
 	// Packs restricts the selection to these packs. Empty means every visible
 	// pack, which is the historical behaviour and the control arm of an A/B run.
 	Packs []string
+	// Rank carries the relevance order returned by the search (slug -> 0-based
+	// index). When set, the catalogue preserves it before falling back to the
+	// status/quality ordering. Without a query the map is nil and the historical
+	// ordering applies.
+	Rank map[string]int
 }
 
 // Catalogue is the set of skills a flow may use, frozen for its lifetime by
@@ -70,8 +75,12 @@ func (s *Store) BuildCatalogue(ctx context.Context, userID int64, opts Catalogue
 			return nil, err
 		}
 		documents = make([]Document, 0, len(hits))
-		for _, hit := range hits {
+		if opts.Rank == nil {
+			opts.Rank = make(map[string]int, len(hits))
+		}
+		for idx, hit := range hits {
 			documents = append(documents, hit.Document)
+			opts.Rank[hit.Document.Slug] = idx
 		}
 	} else {
 		listed, err := s.List(ctx, userID, filter)
@@ -105,6 +114,16 @@ func RenderCatalogue(documents []Document, opts CatalogueOptions) *Catalogue {
 
 	sort.SliceStable(ordered, func(i, j int) bool {
 		left, right := ordered[i], ordered[j]
+		leftRank, leftRanked := opts.Rank[left.Slug]
+		rightRank, rightRanked := opts.Rank[right.Slug]
+		if leftRanked && rightRanked && leftRank != rightRank {
+			return leftRank < rightRank
+		}
+		if leftRanked != rightRanked {
+			// A document the query ranked comes before one it did not, so the
+			// catalogue keeps the retrieval signal instead of the lifecycle one.
+			return leftRanked
+		}
 		if rank := statusRank(left.Status) - statusRank(right.Status); rank != 0 {
 			return rank < 0
 		}
@@ -127,7 +146,8 @@ func RenderCatalogue(documents []Document, opts CatalogueOptions) *Catalogue {
 
 	header := "<available_skills>\n" +
 		"Curated skills and references stored for this engagement. " +
-		"They are reviewed procedures: read the matching one before improvising a technique.\n\n"
+		"Read the matching procedure once the technology or service is confirmed, not before. " +
+		"Entries marked conditional must wait for target evidence.\n\n"
 	footer := "\nUse read_skill(slug=\"...\") to load a full procedure, or one section of it. " +
 		"Use materialize_skill(slug=\"...\") when the procedure ships scripts, wordlists or templates you need to run.\n" +
 		"</available_skills>"
@@ -191,8 +211,29 @@ func catalogueLine(doc Document) string {
 		}
 		line += " [" + strings.Join(tags, ", ") + "]"
 	}
+	if services := conditionalServices(doc); len(services) > 0 {
+		line += " (conditional: requires " + strings.Join(services, ", ") +
+			"; load only after observing one)"
+	}
 
 	return line + "\n"
+}
+
+// conditionalServices returns the services a skill needs before it becomes
+// relevant. The catalogue only annotates them: search_skills and read_skill
+// stay open, so a service on a non-standard port can still be found later by
+// its protocol keyword (lpd, pjl, jetdirect, printer).
+func conditionalServices(doc Document) []string {
+	if services := doc.MetadataStrings("services"); len(services) > 0 {
+		return NormalizeServices(services)
+	}
+	for _, tag := range doc.Tags {
+		switch strings.ToLower(strings.TrimSpace(tag)) {
+		case "lpd", "pjl", "jetdirect", "printer":
+			return []string{"515/tcp", "9100/tcp", "1515/tcp"}
+		}
+	}
+	return nil
 }
 
 // oneLine collapses whitespace and truncates on a rune boundary, so a

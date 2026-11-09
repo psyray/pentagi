@@ -39,6 +39,59 @@ func TestRenderCatalogue_OrdersCanonicalFirstThenQuality(t *testing.T) {
 	assert.NotContains(t, catalogue.Text, "\nUse certipy")
 }
 
+func TestRenderCatalogue_RelevanceRankWinsOverStatus(t *testing.T) {
+	docs := []Document{
+		{Slug: "lpd", Kind: KindSkill, Status: StatusCanonical, Title: "LPD"},
+		{Slug: "adcs", Kind: KindSkill, Status: StatusReviewed, Title: "ADCS"},
+	}
+
+	catalogue := RenderCatalogue(docs, CatalogueOptions{
+		Rank: map[string]int{"adcs": 0, "lpd": 1},
+	})
+
+	require.Len(t, catalogue.Entries, 2)
+	assert.Equal(t, "adcs", catalogue.Entries[0].Slug)
+	assert.Equal(t, "lpd", catalogue.Entries[1].Slug)
+}
+
+func TestRenderCatalogue_RankedEntryComesBeforeUnranked(t *testing.T) {
+	docs := []Document{
+		{Slug: "lpd", Kind: KindSkill, Status: StatusCanonical, Title: "LPD"},
+		{Slug: "adcs", Kind: KindSkill, Status: StatusReviewed, Title: "ADCS"},
+	}
+
+	catalogue := RenderCatalogue(docs, CatalogueOptions{Rank: map[string]int{"adcs": 0}})
+
+	require.Len(t, catalogue.Entries, 2)
+	assert.Equal(t, "adcs", catalogue.Entries[0].Slug)
+}
+
+func TestRenderCatalogue_AnnotatesConditionalTagServices(t *testing.T) {
+	docs := []Document{
+		{Slug: "lpd", Kind: KindSkill, Status: StatusReviewed, Title: "LPD",
+			Tags: []string{"lpd", "printing"}},
+		{Slug: "adcs", Kind: KindSkill, Status: StatusReviewed, Title: "ADCS",
+			Tags: []string{"adcs"}},
+	}
+
+	catalogue := RenderCatalogue(docs, CatalogueOptions{})
+
+	assert.Contains(t, catalogue.Text, "conditional: requires 515/tcp, 9100/tcp, 1515/tcp")
+	assert.Contains(t, catalogue.Text, "load only after observing one")
+	assert.NotContains(t, catalogue.Text, "`adcs`"+" (conditional")
+}
+
+func TestRenderCatalogue_AnnotatesConditionalMetadataServices(t *testing.T) {
+	docs := []Document{
+		{Slug: "custom-web", Kind: KindSkill, Status: StatusReviewed, Title: "Custom web",
+			Metadata: map[string]any{"services": []string{"8443/tcp"}}},
+	}
+
+	catalogue := RenderCatalogue(docs, CatalogueOptions{})
+
+	assert.Contains(t, catalogue.Text, "conditional: requires 8443/tcp")
+}
+
 func TestRenderCatalogue_ExcludesDraftsUnlessAsked(t *testing.T) {
 	catalogue := RenderCatalogue(catalogueFixture(), CatalogueOptions{})
 	assert.NotContains(t, catalogue.Text, "draft-ssrf")

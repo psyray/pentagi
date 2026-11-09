@@ -344,6 +344,16 @@ type Config struct {
 	MaxGeneralAgentToolCalls int `env:"MAX_GENERAL_AGENT_TOOL_CALLS" envDefault:"100"`
 	MaxLimitedAgentToolCalls int `env:"MAX_LIMITED_AGENT_TOOL_CALLS" envDefault:"20"`
 
+	// === Meta Tool Budget ===
+	// Meta tools do not act on the target. They consume the same call budget and
+	// can loop (vécu flow 242 : 38 % du budget en advice/enricher/memory/graphiti).
+	// Each agent executor keeps its own counters, so a runaway adviser cannot
+	// starve the target work. A limit <= 0 disables the cap for that tool.
+	MetaBudgetEnabled bool `env:"META_BUDGET_ENABLED" envDefault:"true"`
+	MetaAdviceLimit   int  `env:"META_ADVICE_LIMIT" envDefault:"10"`
+	MetaMemoryLimit   int  `env:"META_MEMORY_LIMIT" envDefault:"10"`
+	MetaGraphitiLimit int  `env:"META_GRAPHITI_LIMIT" envDefault:"8"`
+	MetaGuideLimit    int  `env:"META_GUIDE_LIMIT" envDefault:"8"`
 	// === Agent Planning Phase Configuration ===
 	AgentPlanningStepEnabled bool `env:"AGENT_PLANNING_STEP_ENABLED" envDefault:"false"`
 
