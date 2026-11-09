@@ -13,6 +13,7 @@ import (
 type fakeSkillStore struct {
 	docs        []skills.Document
 	hits        []skills.SearchHit
+	gaps        []string
 	files       []skills.File
 	engagements []skills.EngagementMatch
 	err         error
@@ -33,6 +34,10 @@ func (f *fakeSkillStore) Search(_ context.Context, _ int64, query string, filter
 	f.lastQuery = query
 	f.lastFilter = filter
 	return f.hits, f.err
+}
+
+func (f *fakeSkillStore) CoverageGaps(_ context.Context, _ int64, _ string, _ skills.Filter) ([]string, error) {
+	return f.gaps, f.err
 }
 
 func (f *fakeSkillStore) Read(_ context.Context, _ int64, idOrSlug string) (*skills.Document, []skills.File, error) {
@@ -126,6 +131,83 @@ func TestSkillTool_Search_ReturnsCardsNotBodies(t *testing.T) {
 	}
 	if strings.Contains(got, "start a callback listener\n\nstart") {
 		t.Errorf("search returned a body: %s", got)
+	}
+}
+
+func TestSkillTool_Search_ShowsSimilarityAndFlagsWeakMatches(t *testing.T) {
+	store := &fakeSkillStore{hits: []skills.SearchHit{
+		{
+			Document:   skills.Document{Slug: "lpd-pjl-fsupload", Kind: skills.KindSkill, Status: skills.StatusCanonical, Title: "LPD/PJL"},
+			Score:      0.032,
+			Similarity: 0.40,
+			Lexical:    true,
+		},
+		{
+			Document: skills.Document{Slug: "esc8", Kind: skills.KindSkill, Status: skills.StatusCanonical, Title: "ESC8"},
+			Score:    0.016,
+			Lexical:  true,
+		},
+	}}
+	door := newSkillDoor(t, store, &recordingVectorStoreLog{})
+
+	got, err := door.Handle(PutAgentContext(t.Context(), database.MsgchainTypePentester), SearchSkillsToolName,
+		mustJSON(map[string]any{"message": "m", "query": "lpd pjl esc8"}))
+	if err != nil {
+		t.Fatalf("search_skills: %v", err)
+	}
+	if !strings.Contains(got, "similarity 0.40 (weak), keyword match") {
+		t.Errorf("a weak lexical hit must be labelled: %s", got)
+	}
+	if !strings.Contains(got, "(keyword match)") {
+		t.Errorf("a lexical-only hit must say keyword match: %s", got)
+	}
+	if strings.Contains(got, "Corpus coverage") {
+		t.Errorf("no coverage note expected without a gap: %s", got)
+	}
+}
+
+func TestSkillTool_Search_ExplainsACorpusGapOnWeakHits(t *testing.T) {
+	store := &fakeSkillStore{
+		hits: []skills.SearchHit{{
+			Document:   skills.Document{Slug: "template-injection", Kind: skills.KindReference, Status: skills.StatusDraft, Title: "Template injection"},
+			Score:      0.032,
+			Similarity: 0.586,
+		}},
+		gaps: []string{"camaleon", "minio"},
+	}
+	door := newSkillDoor(t, store, &recordingVectorStoreLog{})
+
+	got, err := door.Handle(PutAgentContext(t.Context(), database.MsgchainTypePentester), SearchSkillsToolName,
+		mustJSON(map[string]any{"message": "m", "query": "minio camaleon"}))
+	if err != nil {
+		t.Fatalf("search_skills: %v", err)
+	}
+	if !strings.Contains(got, "Corpus coverage") || !strings.Contains(got, "camaleon, minio") {
+		t.Errorf("a weak result must explain the corpus gap: %s", got)
+	}
+	if !strings.Contains(got, "Skill search results") {
+		t.Errorf("the cards must still be returned: %s", got)
+	}
+}
+
+func TestSkillTool_Search_NoCoverageNoteOnAStrongMatch(t *testing.T) {
+	store := &fakeSkillStore{
+		hits: []skills.SearchHit{{
+			Document:   skills.Document{Slug: "esc8", Kind: skills.KindSkill, Status: skills.StatusCanonical, Title: "ESC8"},
+			Score:      0.05,
+			Similarity: 0.72,
+		}},
+		gaps: []string{"irrelevant"},
+	}
+	door := newSkillDoor(t, store, &recordingVectorStoreLog{})
+
+	got, err := door.Handle(PutAgentContext(t.Context(), database.MsgchainTypePentester), SearchSkillsToolName,
+		mustJSON(map[string]any{"message": "m", "query": "adcs esc8"}))
+	if err != nil {
+		t.Fatalf("search_skills: %v", err)
+	}
+	if strings.Contains(got, "Corpus coverage") {
+		t.Errorf("a strong match must not be diluted by a coverage note: %s", got)
 	}
 }
 

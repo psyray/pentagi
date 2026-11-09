@@ -364,7 +364,9 @@ var registryDefinitions = map[string]llms.FunctionDefinition{
 	SearchSkillsToolName: {
 		Name: SearchSkillsToolName,
 		Description: "Search skills and references with a hybrid semantic and lexical query. Use it when you know the technology, vulnerability class or CVE " +
-			"and need the matching procedure. Returns ranked cards with an excerpt and a read_skill hint; it never returns the whole body.",
+			"and need the matching procedure. Returns ranked cards with an excerpt and a read_skill hint; it never returns the whole body. " +
+			"Each card shows its cosine similarity to the query: above 0.60 is a strong match on this corpus, below 0.45 is weak, and a keyword match without similarity only shares a term. " +
+			"A 'Corpus coverage' note lists the query terms that no visible document mentions: when it appears, the catalogue has no procedure for that technology, so act on the target instead of reading the cards.",
 		Parameters: reflector.Reflect(&SearchSkillsAction{}),
 	},
 	ReadSkillToolName: {

@@ -76,9 +76,17 @@ type Filter struct {
 
 // SearchHit is a ranked skill card. Excerpt is the best matching chunk, never
 // the whole document.
+//
+// Similarity is the best cosine similarity between the query and the chunks of
+// the document, in [0, 1]. It is zero when the document was only reached by a
+// lexical branch: a keyword match without a semantic one. Lexical reports that
+// keyword match. Callers should read Similarity as the relevance signal: Score
+// is an RRF fusion value, only meaningful for ordering the current result set.
 type SearchHit struct {
 	Document    Document
 	Score       float64
+	Similarity  float64
+	Lexical     bool
 	Excerpt     string
 	HeadingPath string
 	ChunkIndex  int
