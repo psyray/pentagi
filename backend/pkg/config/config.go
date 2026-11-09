@@ -347,13 +347,20 @@ type Config struct {
 	// === Meta Tool Budget ===
 	// Meta tools do not act on the target. They consume the same call budget and
 	// can loop (vécu flow 242 : 38 % du budget en advice/enricher/memory/graphiti).
-	// Each agent executor keeps its own counters, so a runaway adviser cannot
-	// starve the target work. A limit <= 0 disables the cap for that tool.
+	// Two levels: a per-flow aggregate keeps meta work under a third of a short
+	// run, and a per-tool cap keeps one runaway tool in check inside that
+	// aggregate. A limit <= 0 disables the cap at that level.
 	MetaBudgetEnabled bool `env:"META_BUDGET_ENABLED" envDefault:"true"`
-	MetaAdviceLimit   int  `env:"META_ADVICE_LIMIT" envDefault:"10"`
-	MetaMemoryLimit   int  `env:"META_MEMORY_LIMIT" envDefault:"10"`
-	MetaGraphitiLimit int  `env:"META_GRAPHITI_LIMIT" envDefault:"8"`
-	MetaGuideLimit    int  `env:"META_GUIDE_LIMIT" envDefault:"8"`
+	// MetaFlowLimit caps the sum of advice, search_in_memory, graphiti_search,
+	// search_guide, store_guide and search_engagements calls for the whole flow.
+	// 24 keeps a 120-call run around 20 % of meta calls; the per-tool defaults
+	// alone allow 36, which measured 28 % on the flow 247 control run.
+	MetaFlowLimit     int `env:"META_FLOW_LIMIT" envDefault:"24"`
+	MetaAdviceLimit   int `env:"META_ADVICE_LIMIT" envDefault:"10"`
+	MetaMemoryLimit   int `env:"META_MEMORY_LIMIT" envDefault:"10"`
+	MetaGraphitiLimit int `env:"META_GRAPHITI_LIMIT" envDefault:"8"`
+	MetaGuideLimit    int `env:"META_GUIDE_LIMIT" envDefault:"8"`
+
 	// === Agent Planning Phase Configuration ===
 	AgentPlanningStepEnabled bool `env:"AGENT_PLANNING_STEP_ENABLED" envDefault:"false"`
 
