@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -29,6 +30,11 @@ const (
 	// self-describing when the agent lists it later in the flow.
 	skillManifestName = "SKILL.md"
 )
+
+// errUnknownSkillAttachment marks a materialize_skill request that named a file
+// the skill does not ship. The tool answers it with the list of available
+// attachments instead of failing the agent chain.
+var errUnknownSkillAttachment = errors.New("unknown skill attachment")
 
 // skillMaterializer copies the attachments of one skill into the skills
 // directory of a flow, both in the flow data cache and in the running
@@ -234,7 +240,7 @@ func selectSkillFiles(files []skills.File, requested []string) ([]skills.File, e
 			missing = append(missing, key)
 		}
 		sort.Strings(missing)
-		return nil, fmt.Errorf("unknown attachment(s): %s", strings.Join(missing, ", "))
+		return nil, fmt.Errorf("%w: %s", errUnknownSkillAttachment, strings.Join(missing, ", "))
 	}
 
 	return selected, nil

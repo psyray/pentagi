@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -38,6 +39,11 @@ type SkillEventRecorder interface {
 // maxUsageHits caps the hits kept in one event: usage analysis needs the rank
 // and the score of the head of the list, not the whole result.
 const maxUsageHits = 10
+
+// skillMissSuggestionLimit caps the closest entries returned when an agent
+// reads a slug that does not exist. Three is enough to show the target and a
+// couple of neighbours without turning the miss into a search result.
+const skillMissSuggestionLimit = 3
 
 // A pack scoped store must satisfy both interfaces, which is what lets a flow
 // be restricted to a pack without the tools knowing about the scope.
@@ -182,6 +188,12 @@ func (t *skillTool) Handle(ctx context.Context, name string, args json.RawMessag
 
 		doc, files, err := t.store.Read(ctx, t.userID, action.Slug)
 		if err != nil {
+			if errors.Is(err, skills.ErrNotFound) {
+				result := formatSkillMiss(action.Slug, t.suggestSkills(ctx, action.Slug))
+				t.log(ctx, name, action.Slug, skills.Filter{}, result)
+				logger.WithField("slug", action.Slug).Warn("read_skill miss")
+				return result, nil
+			}
 			return "", err
 		}
 
@@ -238,11 +250,23 @@ func (t *skillTool) Handle(ctx context.Context, name string, args json.RawMessag
 
 		doc, files, err := t.store.Read(ctx, t.userID, action.Slug)
 		if err != nil {
+			if errors.Is(err, skills.ErrNotFound) {
+				result := formatSkillMiss(action.Slug, t.suggestSkills(ctx, action.Slug))
+				t.log(ctx, name, action.Slug, skills.Filter{}, result)
+				logger.WithField("slug", action.Slug).Warn("materialize_skill miss")
+				return result, nil
+			}
 			return "", err
 		}
 
 		materialized, err := t.materializer.materialize(ctx, doc, files, action.Files, bool(action.Overwrite))
 		if err != nil {
+			if errors.Is(err, errUnknownSkillAttachment) {
+				result := formatSkillAttachmentMiss(files, err)
+				t.log(ctx, name, action.Slug, skills.Filter{}, result)
+				logger.WithError(err).WithField("slug", action.Slug).Warn("materialize_skill attachment miss")
+				return result, nil
+			}
 			return "", err
 		}
 
@@ -654,6 +678,71 @@ func formatSkillRead(doc *skills.Document, files []skills.File, section string) 
 	b.WriteString("\n")
 
 	return b.String(), nil
+}
+
+// suggestSkills returns the closest stored documents for a missed slug. It
+// reuses the hybrid search so the suggestion follows the same pack scope as
+// the flow, and it never fails the tool: a suggestion problem must not hide
+// the original miss.
+func (t *skillTool) suggestSkills(ctx context.Context, slug string) []skills.SearchHit {
+	hits, err := t.store.Search(ctx, t.userID, slug, skills.Filter{
+		Statuses: []string{skills.StatusReviewed, skills.StatusCanonical},
+	}, skillMissSuggestionLimit)
+	if err != nil {
+		return nil
+	}
+
+	seen := make(map[string]struct{}, len(hits))
+	out := make([]skills.SearchHit, 0, len(hits))
+	for _, hit := range hits {
+		if _, ok := seen[hit.Document.Slug]; ok {
+			continue
+		}
+		seen[hit.Document.Slug] = struct{}{}
+		out = append(out, hit)
+	}
+	return out
+}
+
+// formatSkillMiss turns an unknown slug into an actionable tool answer. The
+// catalogued slugs are long and sometimes truncated, so the agent gets both the
+// instruction to copy one verbatim and the closest entries found in the store.
+func formatSkillMiss(slug string, suggestions []skills.SearchHit) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Skill or reference %q was not found in this flow's knowledge scope.\n", slug)
+	b.WriteString("Do not guess a slug. Use list_skills or search_skills to get an exact slug, " +
+		"then call read_skill or materialize_skill with that slug copied verbatim " +
+		"(including a truncated tail).\n")
+
+	if len(suggestions) > 0 {
+		b.WriteString("\nClosest stored entries:\n")
+		for _, hit := range suggestions {
+			fmt.Fprintf(&b, "- `%s` %s\n", hit.Document.Slug, hit.Document.Title)
+		}
+		b.WriteString("\nCall read_skill or materialize_skill again with one of these slugs.\n")
+	}
+
+	return b.String()
+}
+
+// formatSkillAttachmentMiss answers a materialize_skill call that named an
+// attachment the skill does not ship, instead of failing the whole agent chain.
+func formatSkillAttachmentMiss(files []skills.File, err error) string {
+	var b strings.Builder
+	b.WriteString(err.Error())
+	b.WriteString("\n")
+	if len(files) == 0 {
+		b.WriteString("This skill ships no attachment; use read_skill to load its procedure.\n")
+		return b.String()
+	}
+
+	b.WriteString("Available attachments:\n")
+	for _, file := range files {
+		fmt.Fprintf(&b, "- %s (%d bytes)\n", file.Path, file.Size)
+	}
+	b.WriteString("Call materialize_skill again with one of these paths, or omit `files` to copy them all.\n")
+
+	return b.String()
 }
 
 func formatSkillMaterialization(result *skillMaterializeResult) string {
