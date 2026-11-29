@@ -371,14 +371,15 @@ var registryDefinitions = map[string]llms.FunctionDefinition{
 	},
 	ReadSkillToolName: {
 		Name: ReadSkillToolName,
-		Description: "Read one skill or reference by the exact slug returned by list_skills or search_skills. " +
+		Description: "Read one skill or reference by an exact slug taken from list_skills, search_skills or the AVAILABLE SKILLS catalogue, copied verbatim (including a truncated tail). " +
 			"Pass section to load only one markdown heading, which keeps long documents out of the context. Attachments are listed but not copied.",
 		Parameters: reflector.Reflect(&ReadSkillAction{}),
 	},
 	MaterializeSkillToolName: {
 		Name: MaterializeSkillToolName,
 		Description: "Copy the attachments of one skill into the flow working directory, under /work/skills/<slug>/, so you can run the provided scripts, " +
-			"wordlists or templates instead of rewriting them. The skill body is written next to them as SKILL.md. " +
+			"wordlists or templates instead of rewriting them. The slug is an exact identifier copied verbatim from list_skills, search_skills or the AVAILABLE SKILLS catalogue, including a truncated tail. " +
+			"The skill body is written next to them as SKILL.md. " +
 			"Files that already exist are kept unless overwrite is true. Materialize only what you need: the files stay available for the rest of the flow.",
 		Parameters: reflector.Reflect(&MaterializeSkillAction{}),
 	},
