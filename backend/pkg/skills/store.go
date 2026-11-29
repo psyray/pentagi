@@ -121,6 +121,11 @@ func (s *Store) ImportMarkdown(ctx context.Context, userID int64, input ImportIn
 	sourceKind := firstNonEmpty(input.SourceKind, "import")
 	sourceURI := firstNonEmpty(input.SourceURI, fm.Source)
 
+	aliases := normalizeAliases(slug, fm.Aliases)
+	if len(aliases) == 0 {
+		aliases = normalizeAliases(slug, metadataAliasValues(input.Metadata["aliases"]))
+	}
+
 	tags := uniqueStrings(fm.Tags, []string(fm.Platform), input.DefaultTags)
 	if fm.Category != "" {
 		tags = uniqueStrings(tags, []string{fm.Category})
@@ -149,6 +154,9 @@ func (s *Store) ImportMarkdown(ctx context.Context, userID int64, input ImportIn
 	}
 	if fm.Anonymized.Set {
 		metadata["anonymized"] = fm.Anonymized.Value
+	}
+	if len(aliases) > 0 {
+		metadata["aliases"] = aliases
 	}
 
 	// Extra metadata wins only where the frontmatter said nothing: the document
@@ -394,7 +402,7 @@ SELECT id::text, user_id, COALESCE(pack_id::text, ''), kind, slug, title, descri
        version, status, visibility, quality, tags, metadata, created_at, updated_at
 FROM knowledge_documents
 WHERE deleted_at IS NULL
-  AND (id::text = $1 OR slug = $1)
+  AND (id::text = $1 OR slug = $1 OR metadata->'aliases' ? $1)
   AND (user_id = $2 OR (visibility = 'shared' AND status IN ('reviewed','canonical')))
 LIMIT 1`, idOrSlug, userID)
 

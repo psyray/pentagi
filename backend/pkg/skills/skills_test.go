@@ -30,6 +30,33 @@ Relay the enrollment traffic.
 	}
 }
 
+func TestParseMarkdown_ReadsAliases(t *testing.T) {
+	fm, _, found, err := parseMarkdown(`---
+name: how-to-install-openvpn
+aliases: [openvpn-docker-vpn-setup, vpn-setup]
+---
+# Body
+`)
+	if err != nil || !found {
+		t.Fatalf("parse: %v found=%v", err, found)
+	}
+	if len(fm.Aliases) != 2 || fm.Aliases[0] != "openvpn-docker-vpn-setup" || fm.Aliases[1] != "vpn-setup" {
+		t.Fatalf("aliases = %v", fm.Aliases)
+	}
+}
+
+func TestNormalizeAliases_DropsTheCanonicalSlugAndDuplicates(t *testing.T) {
+	got := normalizeAliases("openvpn-install", []string{
+		"OpenVPN Docker VPN Setup",
+		"openvpn-install",
+		"openvpn-docker-vpn-setup",
+		"  ",
+	})
+	if len(got) != 1 || got[0] != "openvpn-docker-vpn-setup" {
+		t.Fatalf("aliases = %v", got)
+	}
+}
+
 func TestParseMarkdown_AcceptsAScalarPlatform(t *testing.T) {
 	fm, _, found, err := parseMarkdown(`---
 name: htb-example
