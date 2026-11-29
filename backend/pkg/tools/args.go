@@ -334,13 +334,13 @@ type SearchSkillsAction struct {
 }
 
 type ReadSkillAction struct {
-	Slug    string `json:"slug" jsonschema:"required" jsonschema_description:"Exact slug returned by list_skills or search_skills."`
+	Slug    string `json:"slug" jsonschema:"required" jsonschema_description:"Exact slug copied verbatim from list_skills, search_skills or the AVAILABLE SKILLS catalogue, including a truncated tail. Never invent, translate or complete it."`
 	Section string `json:"section,omitempty" jsonschema_description:"Optional markdown heading. Returns only that section, which keeps a long document out of the context."`
 	Message string `json:"message" jsonschema:"required,title=Read skill message" jsonschema_description:"Engagement-log entry, written in the engagement language declared by your system prompt."`
 }
 
 type MaterializeSkillAction struct {
-	Slug      string   `json:"slug" jsonschema:"required" jsonschema_description:"Exact slug of a skill whose attachments you need to run, copy from read_skill output."`
+	Slug      string   `json:"slug" jsonschema:"required" jsonschema_description:"Exact slug copied verbatim from list_skills, search_skills or the AVAILABLE SKILLS catalogue, including a truncated tail. Never invent, translate or complete it."`
 	Files     []string `json:"files,omitempty" jsonschema_description:"Optional subset of attachment paths. Omit to materialize every attachment of the skill."`
 	Overwrite Bool     `json:"overwrite,omitempty" jsonschema:"type=boolean" jsonschema_description:"Replace files that already exist in the flow. Keep the default false when you or a previous call edited them."`
 	Message   string   `json:"message" jsonschema:"required,title=Materialize skill message" jsonschema_description:"Engagement-log entry, written in the engagement language declared by your system prompt."`

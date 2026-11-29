@@ -149,7 +149,9 @@ func RenderCatalogue(documents []Document, opts CatalogueOptions) *Catalogue {
 		"Read the matching procedure once the technology or service is confirmed, not before. " +
 		"Entries marked conditional must wait for target evidence.\n\n"
 	footer := "\nUse read_skill(slug=\"...\") to load a full procedure, or one section of it. " +
-		"Use materialize_skill(slug=\"...\") when the procedure ships scripts, wordlists or templates you need to run.\n" +
+		"Use materialize_skill(slug=\"...\") when the procedure ships scripts, wordlists or templates you need to run. " +
+		"Slugs are exact identifiers: copy one verbatim from this catalogue or from list_skills/search_skills. " +
+		"Never rewrite, translate, shorten or complete a truncated slug; a wrong slug only costs a tool call and a correction.\n" +
 		"</available_skills>"
 
 	remaining := opts.CharBudget - len(header) - len(footer)

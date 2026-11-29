@@ -39,6 +39,14 @@ func TestRenderCatalogue_OrdersCanonicalFirstThenQuality(t *testing.T) {
 	assert.NotContains(t, catalogue.Text, "\nUse certipy")
 }
 
+func TestRenderCatalogue_TellsTheAgentToCopySlugsVerbatim(t *testing.T) {
+	catalogue := RenderCatalogue(catalogueFixture(), CatalogueOptions{})
+
+	require.NotEmpty(t, catalogue.Text)
+	assert.Contains(t, catalogue.Text, "copy one verbatim")
+	assert.Contains(t, catalogue.Text, "Never rewrite, translate, shorten or complete")
+}
+
 func TestRenderCatalogue_RelevanceRankWinsOverStatus(t *testing.T) {
 	docs := []Document{
 		{Slug: "lpd", Kind: KindSkill, Status: StatusCanonical, Title: "LPD"},
