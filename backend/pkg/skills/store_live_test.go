@@ -1044,3 +1044,29 @@ func TestStore_LivePackScope(t *testing.T) {
 		t.Fatalf("unscoped list = %+v, %v", whole, err)
 	}
 }
+
+func TestStore_LiveReadByAlias(t *testing.T) {
+	pool, _ := openSkillsSchema(t)
+	store := NewStore(pool, unitEmbedder{}, 8192)
+	ctx := context.Background()
+
+	doc, err := store.ImportMarkdown(ctx, 1, ImportInput{
+		Content: "---\nname: how-to-install-openvpn\naliases: [openvpn-docker-vpn-setup]\n---\n# OpenVPN\n\nbody\n",
+		Kind:    KindReference,
+	})
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+
+	if aliases := metadataStrings(doc.Metadata, "aliases"); len(aliases) != 1 || aliases[0] != "openvpn-docker-vpn-setup" {
+		t.Fatalf("stored aliases = %v", aliases)
+	}
+
+	byAlias, _, err := store.Read(ctx, 1, "openvpn-docker-vpn-setup")
+	if err != nil {
+		t.Fatalf("read by alias: %v", err)
+	}
+	if byAlias.ID != doc.ID {
+		t.Fatalf("alias resolved to %s, want %s", byAlias.ID, doc.ID)
+	}
+}

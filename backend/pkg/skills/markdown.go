@@ -82,6 +82,7 @@ type frontMatter struct {
 	Category    string     `yaml:"category"`
 	Platform    stringList `yaml:"platform"`
 	Tags        []string   `yaml:"tags"`
+	Aliases     []string   `yaml:"aliases"`
 	Safety      string     `yaml:"safety"`
 	License     string     `yaml:"license"`
 	Source      string     `yaml:"source"`
@@ -153,6 +154,51 @@ func slugify(value string) string {
 		return "untitled"
 	}
 	return slug
+}
+
+// normalizeAliases turns the declared aliases into stable slugs, drops the
+// canonical slug and duplicates, and keeps the declaration order. An alias is
+// a short, memorable name an agent may use in read_skill or materialize_skill
+// when the canonical slug is a long legacy question.
+func normalizeAliases(slug string, aliases []string) []string {
+	out := make([]string, 0, len(aliases))
+	seen := map[string]struct{}{slug: {}}
+	for _, alias := range aliases {
+		if strings.TrimSpace(alias) == "" {
+			continue
+		}
+		normalized := slugify(alias)
+		if normalized == "" || normalized == "untitled" || normalized == slug {
+			continue
+		}
+		if _, ok := seen[normalized]; ok {
+			continue
+		}
+		seen[normalized] = struct{}{}
+		out = append(out, normalized)
+	}
+	return out
+}
+
+// metadataAliasValues accepts the shapes an importer may put in
+// ImportInput.Metadata["aliases"]: a single string, []string, or []any.
+func metadataAliasValues(value any) []string {
+	switch typed := value.(type) {
+	case string:
+		return []string{typed}
+	case []string:
+		return typed
+	case []any:
+		out := make([]string, 0, len(typed))
+		for _, item := range typed {
+			if text, ok := item.(string); ok {
+				out = append(out, text)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 func firstHeading(content string) string {
