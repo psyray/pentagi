@@ -105,14 +105,16 @@ func TestSkillTool_Materialize_KeepsAnEditedFileUnlessOverwriteIsSet(t *testing.
 	assert.Equal(t, "print('relay')\n", string(restored))
 }
 
-func TestSkillTool_Materialize_RefusesAnUnknownAttachment(t *testing.T) {
+func TestSkillTool_Materialize_ReportsAnUnknownAttachment(t *testing.T) {
 	dataDir := t.TempDir()
 	door := materializeDoor(t, esc8Store(t, dataDir), dataDir, 23)
 
-	_, err := door.Handle(PutAgentContext(t.Context(), database.MsgchainTypePentester), MaterializeSkillToolName,
+	got, err := door.Handle(PutAgentContext(t.Context(), database.MsgchainTypePentester), MaterializeSkillToolName,
 		mustJSON(map[string]any{"message": "m", "slug": "adcs-esc8", "files": []string{"tools/other.py"}}))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown attachment")
+	require.NoError(t, err)
+	assert.Contains(t, got, "unknown skill attachment")
+	assert.Contains(t, got, "Available attachments")
+	assert.Contains(t, got, "tools/relay.py")
 }
 
 func TestSkillTool_Materialize_RefusesWithoutAMaterializer(t *testing.T) {

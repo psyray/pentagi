@@ -22,6 +22,7 @@ type fakeSkillStore struct {
 
 	lastQuery           string
 	lastFilter          skills.Filter
+	lastLimit           int
 	lastEngagementQuery skills.EngagementQuery
 }
 
@@ -30,9 +31,10 @@ func (f *fakeSkillStore) List(_ context.Context, _ int64, filter skills.Filter) 
 	return f.docs, f.err
 }
 
-func (f *fakeSkillStore) Search(_ context.Context, _ int64, query string, filter skills.Filter, _ int) ([]skills.SearchHit, error) {
+func (f *fakeSkillStore) Search(_ context.Context, _ int64, query string, filter skills.Filter, limit int) ([]skills.SearchHit, error) {
 	f.lastQuery = query
 	f.lastFilter = filter
+	f.lastLimit = limit
 	return f.hits, f.err
 }
 
@@ -454,5 +456,83 @@ func TestSkillTool_UsageEventFailureDoesNotFailTheCall(t *testing.T) {
 	}
 	if !strings.Contains(got, "adcs-esc8") {
 		t.Fatalf("read result was not rendered: %q", got)
+	}
+}
+
+func TestSkillTool_Read_UnknownSlugIsRecoverable(t *testing.T) {
+	store := &fakeSkillStore{hits: []skills.SearchHit{{
+		Document: skills.Document{
+			Slug:  "how-to-install-and-configure-openvpn-in-a-kali-linux-docker-container-for-hackth",
+			Kind:  skills.KindReference,
+			Title: "How to install and configure OpenVPN",
+		},
+	}}}
+	door := newSkillDoor(t, store, &recordingVectorStoreLog{})
+
+	got, err := door.Handle(PutAgentContext(t.Context(), database.MsgchainTypePentester), ReadSkillToolName,
+		mustJSON(map[string]any{"message": "m", "slug": "openvpn-setup"}))
+	if err != nil {
+		t.Fatalf("read_skill with an unknown slug must be recoverable: %v", err)
+	}
+
+	for _, want := range []string{
+		"openvpn-setup",
+		"list_skills",
+		"search_skills",
+		"how-to-install-and-configure-openvpn-in-a-kali-linux-docker-container-for-hackth",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("recoverable answer is missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestSkillTool_Read_SuggestsClosestSlugs(t *testing.T) {
+	store := &fakeSkillStore{hits: []skills.SearchHit{
+		{Document: skills.Document{Slug: "openvpn-install", Title: "OpenVPN install"}},
+		{Document: skills.Document{Slug: "openvpn-install", Title: "OpenVPN install"}},
+		{Document: skills.Document{Slug: "openvpn-security", Title: "OpenVPN security"}},
+		{Document: skills.Document{Slug: "ssh-tunnel", Title: "SSH tunnel"}},
+	}}
+	door := newSkillDoor(t, store, &recordingVectorStoreLog{})
+
+	got, err := door.Handle(PutAgentContext(t.Context(), database.MsgchainTypePentester), ReadSkillToolName,
+		mustJSON(map[string]any{"message": "m", "slug": "openvpn-setup"}))
+	if err != nil {
+		t.Fatalf("read_skill with an unknown slug must be recoverable: %v", err)
+	}
+
+	if store.lastLimit != skillMissSuggestionLimit {
+		t.Errorf("suggestion limit = %d, want %d", store.lastLimit, skillMissSuggestionLimit)
+	}
+	if got := store.lastFilter.Statuses; len(got) != 2 || got[0] != skills.StatusReviewed || got[1] != skills.StatusCanonical {
+		t.Errorf("suggestion statuses = %v", got)
+	}
+	if strings.Count(got, "`openvpn-install`") != 1 {
+		t.Errorf("duplicate suggestion was not collapsed:\n%s", got)
+	}
+	for _, want := range []string{"openvpn-install", "openvpn-security", "ssh-tunnel"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("suggestion is missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestSkillTool_Materialize_UnknownSlugIsRecoverable(t *testing.T) {
+	store := &fakeSkillStore{hits: []skills.SearchHit{{
+		Document: skills.Document{Slug: "openvpn-install", Title: "OpenVPN install"},
+	}}}
+	door := materializeDoor(t, store, t.TempDir(), 24)
+
+	got, err := door.Handle(PutAgentContext(t.Context(), database.MsgchainTypePentester), MaterializeSkillToolName,
+		mustJSON(map[string]any{"message": "m", "slug": "openvpn-setup"}))
+	if err != nil {
+		t.Fatalf("materialize_skill with an unknown slug must be recoverable: %v", err)
+	}
+
+	for _, want := range []string{"openvpn-setup", "list_skills", "search_skills", "openvpn-install"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("recoverable answer is missing %q:\n%s", want, got)
+		}
 	}
 }
