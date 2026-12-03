@@ -97,8 +97,8 @@ func (m *skillMaterializer) materialize(
 		return nil, err
 	}
 	if len(selected) > maxMaterializeFiles {
-		return nil, fmt.Errorf("%d attachments exceed the limit of %d per materialization",
-			len(selected), maxMaterializeFiles)
+		return nil, fmt.Errorf("%w: %d attachments exceed the limit of %d per materialization",
+			ErrRecoverable, len(selected), maxMaterializeFiles)
 	}
 
 	var declared int64
@@ -106,7 +106,8 @@ func (m *skillMaterializer) materialize(
 		declared += file.Size
 	}
 	if declared > maxMaterializeBytes {
-		return nil, fmt.Errorf("attachments total %d bytes, above the limit of %d", declared, maxMaterializeBytes)
+		return nil, fmt.Errorf("%w: attachments total %d bytes, above the limit of %d",
+			ErrRecoverable, declared, maxMaterializeBytes)
 	}
 
 	dir := filepath.Join(flowfiles.FlowSkillsDir(dataDir, uint64(m.flowID)), slug)
@@ -220,7 +221,7 @@ func selectSkillFiles(files []skills.File, requested []string) ([]skills.File, e
 		}
 		cleaned := path.Clean(strings.ReplaceAll(trimmed, "\\", "/"))
 		if _, err := resources.SanitizeResourcePath(cleaned); err != nil {
-			return nil, fmt.Errorf("invalid attachment path %q: %w", item, err)
+			return nil, fmt.Errorf("%w: invalid attachment path %q: %v", ErrRecoverable, item, err)
 		}
 		wanted[cleaned] = struct{}{}
 	}
