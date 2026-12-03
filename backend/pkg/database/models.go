@@ -954,6 +954,10 @@ type Flow struct {
 	TraceID            sql.NullString  `json:"trace_id"`
 	ModelProviderType  ProviderType    `json:"model_provider_type"`
 	ToolCallIDTemplate string          `json:"tool_call_id_template"`
+	// Skill packs this flow is restricted to; empty means every visible pack.
+	SkillPackIds []uuid.UUID `json:"skill_pack_ids"`
+	// False disables the skill catalogue, skill tools and legacy skill suggestions for this flow.
+	SkillsEnabled bool `json:"skills_enabled"`
 }
 
 type FlowTemplate struct {
@@ -963,6 +967,98 @@ type FlowTemplate struct {
 	Text      string       `json:"text"`
 	CreatedAt sql.NullTime `json:"created_at"`
 	UpdatedAt sql.NullTime `json:"updated_at"`
+}
+
+type KnowledgeChunk struct {
+	ID           uuid.UUID       `json:"id"`
+	DocumentID   uuid.UUID       `json:"document_id"`
+	ChunkIndex   int32           `json:"chunk_index"`
+	HeadingPath  string          `json:"heading_path"`
+	Content      string          `json:"content"`
+	ContentHash  string          `json:"content_hash"`
+	Embedding    interface{}     `json:"embedding"`
+	SearchVector interface{}     `json:"search_vector"`
+	Metadata     json.RawMessage `json:"metadata"`
+	CreatedAt    time.Time       `json:"created_at"`
+}
+
+type KnowledgeDocument struct {
+	ID          uuid.UUID       `json:"id"`
+	UserID      int64           `json:"user_id"`
+	PackID      uuid.NullUUID   `json:"pack_id"`
+	Kind        string          `json:"kind"`
+	Slug        string          `json:"slug"`
+	Title       string          `json:"title"`
+	Description string          `json:"description"`
+	Content     string          `json:"content"`
+	SourceKind  string          `json:"source_kind"`
+	SourceUri   sql.NullString  `json:"source_uri"`
+	ContentHash string          `json:"content_hash"`
+	Language    sql.NullString  `json:"language"`
+	Version     int32           `json:"version"`
+	Status      string          `json:"status"`
+	Visibility  string          `json:"visibility"`
+	Quality     int32           `json:"quality"`
+	Tags        []string        `json:"tags"`
+	Metadata    json.RawMessage `json:"metadata"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
+	DeletedAt   sql.NullTime    `json:"deleted_at"`
+}
+
+type KnowledgeDocumentVersion struct {
+	DocumentID  uuid.UUID       `json:"document_id"`
+	Version     int32           `json:"version"`
+	Title       string          `json:"title"`
+	Description string          `json:"description"`
+	Content     string          `json:"content"`
+	ContentHash string          `json:"content_hash"`
+	Status      string          `json:"status"`
+	Visibility  string          `json:"visibility"`
+	Tags        []string        `json:"tags"`
+	Metadata    json.RawMessage `json:"metadata"`
+	ActorUserID sql.NullInt64   `json:"actor_user_id"`
+	CreatedAt   time.Time       `json:"created_at"`
+}
+
+type KnowledgeEvent struct {
+	ID          int64           `json:"id"`
+	DocumentID  uuid.NullUUID   `json:"document_id"`
+	FlowID      sql.NullInt64   `json:"flow_id"`
+	TaskID      sql.NullInt64   `json:"task_id"`
+	SubtaskID   sql.NullInt64   `json:"subtask_id"`
+	ActorUserID sql.NullInt64   `json:"actor_user_id"`
+	Event       string          `json:"event"`
+	Details     json.RawMessage `json:"details"`
+	CreatedAt   time.Time       `json:"created_at"`
+}
+
+type KnowledgeFile struct {
+	ID         uuid.UUID      `json:"id"`
+	DocumentID uuid.UUID      `json:"document_id"`
+	Path       string         `json:"path"`
+	Mime       sql.NullString `json:"mime"`
+	Size       int64          `json:"size"`
+	Sha256     sql.NullString `json:"sha256"`
+	BlobRef    string         `json:"blob_ref"`
+	CreatedAt  time.Time      `json:"created_at"`
+}
+
+type KnowledgePack struct {
+	ID          uuid.UUID      `json:"id"`
+	UserID      int64          `json:"user_id"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Visibility  string         `json:"visibility"`
+	Version     sql.NullString `json:"version"`
+	License     sql.NullString `json:"license"`
+	CreatedAt   time.Time      `json:"created_at"`
+	UpdatedAt   time.Time      `json:"updated_at"`
+}
+
+type KnowledgePackItem struct {
+	PackID     uuid.UUID `json:"pack_id"`
+	DocumentID uuid.UUID `json:"document_id"`
 }
 
 type LangchainPgCollection struct {

@@ -17,6 +17,7 @@ import (
 	"pentagi/pkg/providers/provider"
 	"pentagi/pkg/providers/tester/mock"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -340,7 +341,7 @@ func (c *creatingController) registered() bool {
 func (c *creatingController) create(t *testing.T) int64 {
 	t.Helper()
 
-	flowID, err := c.fc.CreateFlow(context.Background(), 1, "scan it", "anthropic", "anthropic", nil, nil)
+	flowID, err := c.fc.CreateFlow(context.Background(), 1, "scan it", "anthropic", "anthropic", nil, nil, nil, true)
 	require.NoError(t, err)
 
 	return flowID
@@ -351,7 +352,7 @@ func TestFlows_CreateFlow_AnswersAndAnnouncesTheFlowBeforePreparingIt(t *testing
 
 	answered := make(chan int64, 1)
 	go func() {
-		flowID, _ := c.fc.CreateFlow(context.Background(), 1, "scan it", "anthropic", "anthropic", nil, nil)
+		flowID, _ := c.fc.CreateFlow(context.Background(), 1, "scan it", "anthropic", "anthropic", nil, nil, nil, true)
 		answered <- flowID
 	}()
 
@@ -388,7 +389,7 @@ func TestFlows_PrepareFlow_OutlivesTheRequestThatAskedForIt(t *testing.T) {
 	c := newCreatingController(t, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	flowID, err := c.fc.CreateFlow(ctx, 1, "scan it", "anthropic", "anthropic", nil, nil)
+	flowID, err := c.fc.CreateFlow(ctx, 1, "scan it", "anthropic", "anthropic", nil, nil, nil, true)
 	require.NoError(t, err)
 
 	c.waitForPreparation(t)
@@ -1356,4 +1357,15 @@ func TestFlows_PrepareAssistant_DoesNotHoldTheFlowAgainstStopOrRename(t *testing
 
 	release()
 	controllerReceive(t, prepared, "the assistant's preparation to end")
+}
+
+func TestNonNilPackIDs_KeepsTheColumnNotNull(t *testing.T) {
+	if got := nonNilPackIDs(nil); got == nil || len(got) != 0 {
+		t.Fatalf("nil selection must become an empty array, got %#v", got)
+	}
+
+	ids := []uuid.UUID{uuid.New()}
+	if got := nonNilPackIDs(ids); len(got) != 1 || got[0] != ids[0] {
+		t.Fatalf("selection = %#v", got)
+	}
 }

@@ -274,4 +274,20 @@ IMPORTANT:
 
 You are working on the customer's current subtask which you will receive in the next message.
 
+{{if .SkillCatalogue}}
+
+## AVAILABLE SKILLS
+
+<skills_protocol>
+The catalogue below lists the curated skills and references stored for this engagement.
+- Read a skill only after the matching service or technology is confirmed by recon (banner, open port, response, file).
+- Do not front-load conditional entries. An entry marked `conditional` must not be read until one of its required services is observed; reading it "in case" wastes the call budget.
+- Before the first scan, read at most one skill. Prefer acting on the target.
+- When a skill ships scripts, wordlists or templates, `materialize_skill` copies them into `{{.Cwd}}/skills/<slug>/` so you can run them as they are.
+- The catalogue is fixed for this flow. Use `list_skills` or `search_skills` when nothing below matches, and ignore entries unrelated to the current objective. Keyword search stays available for a service on a non-standard port.
+</skills_protocol>
+
+{{.SkillCatalogue}}
+{{end}}
+
 {{.ToolPlaceholder}}
