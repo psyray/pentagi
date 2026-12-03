@@ -359,10 +359,28 @@ func (fp *flowProvider) execToolCall(
 			return "", fmt.Errorf("failed to exec function '%s': %w", funcName, err)
 		}
 
+		// Keep the caller, the final error and the retry warnings aligned with the
+		// arguments actually sent on this attempt, not the original tool call.
+		toolCall.FunctionCall.Arguments = string(funcArgs)
+		logger = logger.WithField("func_args", string(funcArgs)[:min(1000, len(funcArgs))])
+
 		response, err = executor.Execute(ctx, streamID, toolCall.ID, funcName, funcName, thinking, funcArgs)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return "", err
+			}
+
+			if errors.Is(err, tools.ErrRecoverable) {
+				// The tool rejected a well-formed call for a reason the agent can
+				// change (unknown identifier, invalid enum value, too many files...).
+				// Feed the message back as the tool result so the next iteration can
+				// correct itself, instead of asking the JSON corrector to rewrite the
+				// same arguments and aborting the chain when it cannot.
+				logger.WithError(err).Warn("tool returned a recoverable error, feeding it back to the agent")
+				response = err.Error()
+				detector.lastResponse = response
+				err = nil
+				break
 			}
 
 			if errors.Is(err, tools.ErrFlowStateGuard) {
@@ -388,6 +406,8 @@ func (fp *flowProvider) execToolCall(
 				obs.LogErrorOrCancel(logger, err, "failed to fix tool call args")
 				return "", correctorFailure(ctx, err, funcName, funcExecErr)
 			}
+			logger.WithField("corrected_args", string(funcArgs)[:min(1000, len(funcArgs))]).
+				Debug("tool call arguments corrected")
 		} else {
 			detector.lastResponse = response
 			break

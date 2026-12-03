@@ -3,6 +3,7 @@ package tools
 import (
 	"crypto/md5"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,6 +116,38 @@ func TestSkillTool_Materialize_ReportsAnUnknownAttachment(t *testing.T) {
 	assert.Contains(t, got, "unknown skill attachment")
 	assert.Contains(t, got, "Available attachments")
 	assert.Contains(t, got, "tools/relay.py")
+}
+
+func TestSkillTool_Materialize_InvalidAttachmentPathIsRecoverable(t *testing.T) {
+	dataDir := t.TempDir()
+	door := materializeDoor(t, esc8Store(t, dataDir), dataDir, 25)
+
+	_, err := door.Handle(PutAgentContext(t.Context(), database.MsgchainTypePentester), MaterializeSkillToolName,
+		mustJSON(map[string]any{"message": "m", "slug": "adcs-esc8", "files": []string{"../escape"}}))
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrRecoverable)
+	assert.Contains(t, err.Error(), "invalid attachment path")
+}
+
+func TestSkillTool_Materialize_AttachmentLimitIsRecoverable(t *testing.T) {
+	dataDir := t.TempDir()
+	store := &fakeSkillStore{
+		docs: []skills.Document{{
+			ID: "d1", Slug: "big-skill", Kind: skills.KindSkill, Status: skills.StatusCanonical,
+			Visibility: skills.VisibilityPrivate, Title: "Big skill", Content: "# Big\n",
+		}},
+		files: make([]skills.File, 0, maxMaterializeFiles+1),
+	}
+	for i := 0; i <= maxMaterializeFiles; i++ {
+		store.files = append(store.files, skills.File{Path: fmt.Sprintf("file-%03d.txt", i), Size: 1})
+	}
+	door := materializeDoor(t, store, dataDir, 26)
+
+	_, err := door.Handle(PutAgentContext(t.Context(), database.MsgchainTypePentester), MaterializeSkillToolName,
+		mustJSON(map[string]any{"message": "m", "slug": "big-skill"}))
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrRecoverable)
+	assert.Contains(t, err.Error(), "exceed the limit")
 }
 
 func TestSkillTool_Materialize_RefusesWithoutAMaterializer(t *testing.T) {
