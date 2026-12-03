@@ -55,6 +55,68 @@ type callResult struct {
 	content   string
 }
 
+// fillCallResult folds one LLM response into result: text parts are joined into
+// content, reasoning is captured for logging, tool call arguments are sanitized
+// (invalid JSON is replaced with an empty object so the tool-call fixer can
+// regenerate them later). A response with neither text nor tool calls is an
+// error so the caller can retry.
+func (fp *flowProvider) fillCallResult(result *callResult, resp *llms.ContentResponse, logger *logrus.Entry) error {
+	var stopReason string
+	var parts []string
+
+	if resp == nil || len(resp.Choices) == 0 {
+		return fmt.Errorf("no choices in response")
+	}
+
+	for _, choice := range resp.Choices {
+		if stopReason == "" {
+			stopReason = choice.StopReason
+		}
+
+		if choice.GenerationInfo != nil {
+			result.info = choice.GenerationInfo
+		}
+
+		// Extract reasoning for logging/analytics (provider-aware)
+		if result.thinking.IsEmpty() {
+			if !choice.Reasoning.IsEmpty() {
+				result.thinking = choice.Reasoning
+			} else if len(choice.ToolCalls) > 0 && !choice.ToolCalls[0].Reasoning.IsEmpty() {
+				// Gemini puts reasoning in first tool call when tools are used
+				result.thinking = choice.ToolCalls[0].Reasoning
+			}
+		}
+
+		if strings.TrimSpace(choice.Content) != "" {
+			parts = append(parts, choice.Content)
+		}
+
+		for _, toolCall := range choice.ToolCalls {
+			if toolCall.FunctionCall == nil {
+				continue
+			}
+			sanitizedArgs := cast.SanitizeJSONControlChars(toolCall.FunctionCall.Arguments)
+			if !json.Valid([]byte(sanitizedArgs)) {
+				logger.WithFields(logrus.Fields{
+					"tool_call_id": toolCall.ID,
+					"tool_name":    toolCall.FunctionCall.Name,
+					"raw_args":     toolCall.FunctionCall.Arguments[:min(200, len(toolCall.FunctionCall.Arguments))],
+				}).Warn("tool call has invalid JSON arguments, replacing with empty object to allow tool-call fixer to regenerate them")
+				sanitizedArgs = "{}"
+			}
+			toolCall.FunctionCall.Arguments = sanitizedArgs
+			result.funcCalls = append(result.funcCalls, toolCall)
+		}
+	}
+
+	result.content = strings.Join(parts, "\n")
+	if strings.Trim(result.content, "' \"\n\r\t") == "" && len(result.funcCalls) == 0 {
+		return fmt.Errorf("no content and tool calls in response: stop reason '%s'", stopReason)
+	}
+
+	return nil
+}
+
 func (fp *flowProvider) performAgentChain(
 	ctx context.Context,
 	optAgentType pconfig.ProviderOptionsType,
@@ -114,6 +176,19 @@ func (fp *flowProvider) performAgentChain(
 		}
 	}
 
+	// Closure enforcement: a subtask-bound chain honours the subtask tool-call
+	// budget, and every chain honours the adviser close verdicts. Both force the
+	// graceful shutdown phase instead of relying on the model to obey advisory text.
+	closureDet := &closureDetector{
+		enabled:        fp.closureEnabled,
+		closeThreshold: fp.adviserCloseLimit,
+		minIdleCalls:   fp.closeVerifyMinIdle,
+		criticEnabled:  fp.closeVerifyCritic,
+		abortLimit:     fp.adviserAbortLimit,
+	}
+
+	watchdog := fp.newProgressWatchdog(ctx, taskID, subtaskID)
+
 	for iteration := 0; ; iteration++ {
 		if iteration >= maxCallsLimit {
 			msg := fmt.Sprintf("agent chain exceeded maximum iterations (%d)", maxCallsLimit)
@@ -121,19 +196,75 @@ func (fp *flowProvider) performAgentChain(
 			return fmt.Errorf("%w: %s", ErrAgentModelCall, msg)
 		}
 
-		var result *callResult
-		if iteration >= maxCallsLimit-maxAgentShutdownIterations {
-			logger.WithFields(logrus.Fields{
-				"iteration": iteration,
-				"limit":     maxCallsLimit,
-			}).Warn("max tool calls limit will be reached soon, invoking reflector for graceful termination")
+		// Operator steer: messages sent while the chain is working are handed to
+		// the model at the next turn. They never cancel the call already running;
+		// the operator uses the interrupt mode or Stop for that.
+		if steers := drainSteer(ctx); len(steers) > 0 {
+			for _, steer := range steers {
+				chain = append(chain, llms.TextParts(llms.ChatMessageTypeHuman, operatorSteerPrefix+steer))
+				if _, err := fp.putMsgLog(ctx, database.MsglogTypeInput, taskID, subtaskID, 0, "steer", steer); err != nil {
+					logger.WithError(err).Warn("failed to record delivered operator steer")
+				}
+			}
+			if err := fp.updateMsgChain(ctx, optAgentType, chainID, chain, rollLastUpdateTime()); err != nil {
+				obs.LogErrorOrCancel(logger, err, "failed to update msg chain with operator steer")
+				return err
+			}
+			logger.WithField("count", len(steers)).Info("operator steer delivered to agent chain")
+		}
 
-			// Format reflector message for graceful termination
-			result = &callResult{
-				content: fmt.Sprintf(
-					"I can’t continue this multi-turn chain because I’m too close to the AI agent iteration limit (%d).",
-					maxCallsLimit,
-				),
+		// Stage 2: a close signal that survived the deterministic idle gate is only
+		// honoured if an independent completion critic confirms the objective is
+		// genuinely met. A rejected signal is fed back and the chain keeps working.
+		if closureDet.evaluate() == closureVerify {
+			confirmed, reason := fp.performCompletionCritic(ctx, optAgentType, chainID, taskID, subtaskID, chain, executor)
+			if confirmed {
+				closureDet.confirm()
+				logger.WithFields(logrus.Fields{"iteration": iteration, "close_signals": closureDet.closeSignals}).
+					Warn("completion critic confirmed closure, invoking reflector for graceful termination")
+			} else {
+				closureDet.reject()
+				chain = append(chain, closureRejectionMessage(reason))
+				logger.WithFields(logrus.Fields{"iteration": iteration, "reason": reason}).
+					Warn("completion critic rejected the close signal, the subtask keeps working")
+			}
+		}
+
+		decision := closureDet.evaluate()
+		abortForced := decision == closureAbort
+		closureForced := decision == closureForce
+		var result *callResult
+		if abortForced || closureForced || iteration >= maxCallsLimit-maxAgentShutdownIterations {
+			if abortForced {
+				logger.WithFields(logrus.Fields{
+					"iteration":     iteration,
+					"abort_signals": closureDet.abortSignals,
+					"abort_limit":   closureDet.abortLimit,
+				}).Warn("progress watchdog abort verdict reached, invoking reflector for a blocked shutdown")
+
+				result = &callResult{
+					content: "The progress watchdog adviser has declared this subtask impossible or self-contradictory as written. " +
+						"Stop now, preserve the evidence, and close this subtask as blocked, stating the contradiction in one sentence.",
+				}
+			} else {
+				if closureForced {
+					logger.WithFields(logrus.Fields{
+						"iteration":     iteration,
+						"close_signals": closureDet.closeSignals,
+					}).Warn("closure enforcement reached, invoking reflector for graceful termination")
+				} else {
+					logger.WithFields(logrus.Fields{
+						"iteration": iteration,
+						"limit":     maxCallsLimit,
+					}).Warn("max tool calls limit will be reached soon, invoking reflector for graceful termination")
+				}
+
+				result = &callResult{
+					content: fmt.Sprintf(
+						"I can’t continue this multi-turn chain because I’m too close to the AI agent iteration limit (%d).",
+						maxCallsLimit,
+					),
+				}
 			}
 		} else {
 			if summarizer != nil {
@@ -148,7 +279,7 @@ func (fp *flowProvider) performAgentChain(
 				}
 			}
 
-			result, err = fp.callWithRetries(ctx, optAgentType, chainID, taskID, subtaskID, chain, executor, executionContext)
+			result, err = fp.callWithRetries(ctx, optAgentType, chainID, taskID, subtaskID, chain, executor, executionContext, iteration)
 			if err != nil {
 				obs.LogErrorOrCancel(logger, err, "failed to call agent chain")
 				return err
@@ -213,7 +344,7 @@ func (fp *flowProvider) performAgentChain(
 
 			funcName := toolCall.FunctionCall.Name
 			response, err := fp.execToolCall(
-				ctx, optAgentType, chainID, idx, result, monitor, detector, failureDet, executor, taskID, subtaskID, chain,
+				ctx, optAgentType, chainID, idx, result, monitor, detector, failureDet, closureDet, watchdog, executor, taskID, subtaskID, chain,
 			)
 
 			if toolTypeMapping[funcName] != tools.AgentToolType {
@@ -289,6 +420,8 @@ func (fp *flowProvider) execToolCall(
 	monitor *executionMonitor,
 	detector *repeatingDetector,
 	failureDet *failureDetector,
+	closureDet *closureDetector,
+	watchdog *progressWatchdog,
 	executor tools.ContextToolsExecutor,
 	taskID, subtaskID *int64,
 	chain []llms.MessageContent,
@@ -361,10 +494,28 @@ func (fp *flowProvider) execToolCall(
 			return "", fmt.Errorf("failed to exec function '%s': %w", funcName, err)
 		}
 
+		// Keep the caller, the final error and the retry warnings aligned with the
+		// arguments actually sent on this attempt, not the original tool call.
+		toolCall.FunctionCall.Arguments = string(funcArgs)
+		logger = logger.WithField("func_args", string(funcArgs)[:min(1000, len(funcArgs))])
+
 		response, err = executor.Execute(ctx, streamID, toolCall.ID, funcName, funcName, thinking, funcArgs)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return "", err
+			}
+
+			if errors.Is(err, tools.ErrRecoverable) {
+				// The tool rejected a well-formed call for a reason the agent can
+				// change (unknown identifier, invalid enum value, too many files...).
+				// Feed the message back as the tool result so the next iteration can
+				// correct itself, instead of asking the JSON corrector to rewrite the
+				// same arguments and aborting the chain when it cannot.
+				logger.WithError(err).Warn("tool returned a recoverable error, feeding it back to the agent")
+				response = err.Error()
+				detector.lastResponse = response
+				err = nil
+				break
 			}
 
 			if errors.Is(err, tools.ErrFlowStateGuard) {
@@ -390,18 +541,31 @@ func (fp *flowProvider) execToolCall(
 				obs.LogErrorOrCancel(logger, err, "failed to fix tool call args")
 				return "", correctorFailure(ctx, err, funcName, funcExecErr)
 			}
+			logger.WithField("corrected_args", string(funcArgs)[:min(1000, len(funcArgs))]).
+				Debug("tool call arguments corrected")
 		} else {
 			detector.lastResponse = response
 			break
 		}
 	}
 
-	// Capture the raw tool output before the mentor may augment it; the no-progress
-	// fingerprint must be computed on the primitive's own output (e.g. "FILEERROR=1"),
-	// not on the mentor commentary appended below.
+	// Capture the raw tool output before the mentor may augment it; both the
+	// no-progress fingerprint and the closure idle check must see the primitive's
+	// own output, not the mentor commentary appended below.
 	rawResponse := response
+	closureDet.observeResult(rawResponse)
 
-	if monitor.shouldInvokeMentor(toolCall) && executor.IsFunctionExists(tools.AdviceToolName) {
+	// An explicit adviser consultation is a close signal source too. The
+	// execution monitor below only observes the mentor it invokes on its own;
+	// without this, a `Verdict: CLOSE` returned to the agent's own `advice` call
+	// was silently ignored by the closure detector.
+	if funcName == tools.AdviceToolName {
+		closureDet.observeVerdict(rawResponse)
+	}
+
+	mentorDue := monitor.shouldInvokeMentor(toolCall) && executor.IsFunctionExists(tools.AdviceToolName)
+
+	if mentorDue && funcName != tools.AdviceToolName {
 		logger.WithFields(logrus.Fields{
 			"same_tool_count":  monitor.sameToolCount,
 			"total_call_count": monitor.totalCallCount,
@@ -414,6 +578,7 @@ func (fp *flowProvider) execToolCall(
 			logger.WithError(err).Warn("failed to invoke execution mentor, continuing with normal execution")
 		} else {
 			monitor.reset()
+			closureDet.observeVerdict(mentorResponse)
 			response = formatEnhancedToolResponse(response, mentorResponse)
 		}
 	}
@@ -436,6 +601,36 @@ func (fp *flowProvider) execToolCall(
 		logger.WithFields(logrus.Fields{"repeat_count": count, "directive_num": failureDet.directivesInjected}).Warn("no-progress detected, injected pivot directive")
 	}
 
+	if watchdog != nil {
+		switch watchdog.observe(funcName, funcArgs, time.Now()) {
+		case watchdogNudge:
+			response = formatWatchdogResponse(response, watchdog.nudgeMessage(time.Now()))
+			logger.WithFields(logrus.Fields{
+				"calls_since_contact": watchdog.lastTriggerCalls,
+				"nudges":              watchdog.nudges,
+				"reason":              watchdog.lastTriggerReason,
+				"targets":             watchdog.targets,
+			}).Warn("progress watchdog nudge injected")
+		case watchdogAdvisory:
+			if watchdog.adviserEnabled && executor.IsFunctionExists(tools.AdviceToolName) {
+				advice, err := fp.performWatchdogAdvisory(
+					ctx, taskID, subtaskID, chain, executor, watchdog, time.Now(),
+				)
+				if err != nil {
+					logger.WithError(err).Warn("progress watchdog adviser unavailable")
+				} else {
+					closureDet.observeVerdict(advice)
+					response = formatEnhancedToolResponse(response, advice)
+					logger.WithFields(logrus.Fields{
+						"advisories":    watchdog.advisories,
+						"abort_signals": closureDet.abortSignals,
+						"verdict":       parseAdviserVerdict(advice),
+					}).Warn("progress watchdog adviser consulted")
+				}
+			}
+		}
+	}
+
 	return response, nil
 }
 
@@ -447,6 +642,7 @@ func (fp *flowProvider) callWithRetries(
 	chain []llms.MessageContent,
 	executor tools.ContextToolsExecutor,
 	executionContext string,
+	iteration int,
 ) (*callResult, error) {
 	var (
 		err     error
@@ -483,61 +679,15 @@ func (fp *flowProvider) callWithRetries(
 	}
 
 	fillResult := func(resp *llms.ContentResponse) error {
-		var stopReason string
-		var parts []string
-
-		if resp == nil || len(resp.Choices) == 0 {
-			return fmt.Errorf("no choices in response")
-		}
-
-		for _, choice := range resp.Choices {
-			if stopReason == "" {
-				stopReason = choice.StopReason
-			}
-
-			if choice.GenerationInfo != nil {
-				result.info = choice.GenerationInfo
-			}
-
-			// Extract reasoning for logging/analytics (provider-aware)
-			if result.thinking.IsEmpty() {
-				if !choice.Reasoning.IsEmpty() {
-					result.thinking = choice.Reasoning
-				} else if len(choice.ToolCalls) > 0 && !choice.ToolCalls[0].Reasoning.IsEmpty() {
-					// Gemini puts reasoning in first tool call when tools are used
-					result.thinking = choice.ToolCalls[0].Reasoning
-				}
-			}
-
-			if strings.TrimSpace(choice.Content) != "" {
-				parts = append(parts, choice.Content)
-			}
-
-			for _, toolCall := range choice.ToolCalls {
-				if toolCall.FunctionCall == nil {
-					continue
-				}
-				sanitizedArgs := cast.SanitizeJSONControlChars(toolCall.FunctionCall.Arguments)
-				if !json.Valid([]byte(sanitizedArgs)) {
-					logger.WithFields(logrus.Fields{
-						"tool_call_id": toolCall.ID,
-						"tool_name":    toolCall.FunctionCall.Name,
-						"raw_args":     toolCall.FunctionCall.Arguments[:min(200, len(toolCall.FunctionCall.Arguments))],
-					}).Warn("tool call has invalid JSON arguments, replacing with empty object to allow tool-call fixer to regenerate them")
-					sanitizedArgs = "{}"
-				}
-				toolCall.FunctionCall.Arguments = sanitizedArgs
-				result.funcCalls = append(result.funcCalls, toolCall)
-			}
-		}
-
-		result.content = strings.Join(parts, "\n")
-		if strings.Trim(result.content, "' \"\n\r\t") == "" && len(result.funcCalls) == 0 {
-			return fmt.Errorf("no content and tool calls in response: stop reason '%s'", stopReason)
-		}
-
-		return nil
+		return fp.fillCallResult(&result, resp, logger)
 	}
+
+	// CLM best-of-N: when enabled for this agent type and this chain iteration
+	// (see clmVerifier.shouldRun), the first attempt of this chain call requests
+	// N completions in a single request and lets the CLM verifier pick the one
+	// to execute (the rest are only logged).
+	clmActive := fp.clm.appliesTo(optAgentType) && fp.clm.shouldRun(iteration)
+	clmFailed := false
 
 	for idx := 0; idx <= maxRetriesToCallAgentChain; idx++ {
 		if idx == maxRetriesToCallAgentChain {
@@ -588,6 +738,49 @@ func (fp *flowProvider) callWithRetries(
 				}
 				return nil
 			}
+		}
+
+		if clmActive && !clmFailed {
+			// Streaming stays off here: N parallel choices would interleave into
+			// one unreadable live stream; the winning completion is flushed to
+			// the UI once after the loop instead.
+			var nresp *llms.ContentResponse
+			nresp, err = fp.CallWithExtraOptions(
+				ctx, optAgentType, chain, executor.Tools(), nil, llms.WithN(fp.clm.bestOfN),
+			)
+			if err == nil && len(nresp.Choices) < fp.clm.bestOfN {
+				// Some OpenAI-compatible backends silently ignore n (Ollama Cloud
+				// via LiteLLM returns a single completion): gather the remaining
+				// candidates with sequential plain calls so the verifier still has
+				// a menu to rank. A smaller menu is fine, the rank runs on what
+				// was collected; only the starved single-candidate case skips it.
+				logger.WithFields(logrus.Fields{
+					"requested": fp.clm.bestOfN,
+					"returned":  len(nresp.Choices),
+				}).Info("clm best-of-N: backend returned fewer completions than requested, gathering the rest sequentially")
+				for len(nresp.Choices) < fp.clm.bestOfN {
+					var eresp *llms.ContentResponse
+					eresp, err = fp.CallWithExtraOptions(ctx, optAgentType, chain, executor.Tools(), nil)
+					if err != nil || len(eresp.Choices) == 0 {
+						logger.WithError(err).Warn("clm best-of-N: sequential candidate gathering failed, ranking whatever was collected")
+						err = nil
+						break
+					}
+					nresp.Choices = append(nresp.Choices, eresp.Choices[0])
+				}
+			}
+			if err == nil {
+				var chosen *callResult
+				chosen, err = fp.chooseBestOfN(ctx, chain, optAgentType, nresp.Choices, logger)
+				if err == nil {
+					chosen.streamID = result.streamID
+					result = *chosen
+					break
+				}
+			}
+			clmFailed = true
+			logger.WithError(err).Warn("clm best-of-N attempt failed, falling back to plain completion for this chain call")
+			err = nil
 		}
 
 		resp, err = callAgent(streamCb)
@@ -787,7 +980,9 @@ func (fp *flowProvider) performReflector(
 	}()
 
 	chain = append(chain, llms.TextParts(llms.ChatMessageTypeHuman, advice))
-	result, err := fp.callWithRetries(ctx, optOriginType, chainID, taskID, subtaskID, chain, executor, executionContext)
+	// iteration -1 = not an iteration-driven call: the CLM verifier never gates
+	// caller-reflector invocations (clmVerifier.shouldRun)
+	result, err := fp.callWithRetries(ctx, optOriginType, chainID, taskID, subtaskID, chain, executor, executionContext, -1)
 	if err != nil {
 		obs.LogErrorOrCancel(logger, err, "failed to call agent chain by reflector")
 		level := langfuse.ObservationLevelError
