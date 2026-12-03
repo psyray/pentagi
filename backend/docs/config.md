@@ -2063,6 +2063,12 @@ These settings control the agent supervision system, including execution monitor
 | MaxGeneralAgentToolCalls       | `MAX_GENERAL_AGENT_TOOL_CALLS`      | `100`         | Maximum tool calls for general agents (Assistant, Primary, Pentester, Coder, Installer) |
 | MaxLimitedAgentToolCalls       | `MAX_LIMITED_AGENT_TOOL_CALLS`      | `20`          | Maximum tool calls for limited agents (Searcher, Enricher, etc.)       |
 | AgentPlanningStepEnabled       | `AGENT_PLANNING_STEP_ENABLED`       | `false`       | Enable automatic task planning for specialist agents                   |
+| ProgressWatchdogEnabled        | `PROGRESS_WATCHDOG_ENABLED`         | `false`       | Enable the non-terminal progress watchdog for subtask-bound chains     |
+| ProgressStallCalls             | `PROGRESS_STALL_CALLS`              | `40`          | Tool calls without target contact before a review (doubled for exploitation-type subtasks) |
+| ProgressLocalRepeatLimit       | `PROGRESS_LOCAL_REPEAT_LIMIT`       | `12`          | Consecutive calls on the same local artifact before a review           |
+| ProgressBudgetFactor           | `PROGRESS_BUDGET_FACTOR`            | `3`           | Planned-budget multiplier for a one-shot review, never a stop          |
+| ProgressAdviserEnabled         | `PROGRESS_WATCHDOG_ADVISER`         | `true`        | Let the watchdog consult the adviser after the first nudge             |
+| AdviserAbortVerdictsBeforeStop | `ADVISER_ABORT_VERDICTS_BEFORE_STOP`| `2`           | Consecutive ABORT verdicts that force a graceful blocked shutdown      |
 | CLMVerifierEnabled             | `CLM_VERIFIER_ENABLED`              | `false`       | Enable the CLM (Contrastive-LM) best-of-N verifier for selected agents |
 | CLMServerURL                   | `CLM_SERVER_URL`                    | `""`          | Base URL of the clm-serve sidecar, e.g. `http://clm.local:8700`        |
 | CLMAPIKey                      | `CLM_API_KEY`                       | `""`          | Bearer token when the CLM server has auth enabled                      |

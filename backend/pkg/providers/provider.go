@@ -193,6 +193,16 @@ type flowProvider struct {
 	closeVerifyCritic  bool
 	buildMonitor       executionMonitorBuilder
 
+	// Progress watchdog: detects a chain that is busy locally without advancing
+	// the engagement, nudges once, then asks the adviser. It never stops a chain
+	// by itself; only two consecutive ABORT verdicts do, through the closure path.
+	progressWatchdogEnabled  bool
+	progressStallCalls       int
+	progressLocalRepeatLimit int
+	progressBudgetFactor     int
+	progressAdviserEnabled   bool
+	adviserAbortLimit        int
+
 	clm *clmVerifier // nil unless CLM_VERIFIER_ENABLED; see clm_verifier.go
 
 	provider.Provider

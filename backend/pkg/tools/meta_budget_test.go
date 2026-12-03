@@ -50,13 +50,13 @@ func TestMetaBudget_AdviceCacheAndLimit(t *testing.T) {
 	}
 
 	first := json.RawMessage(`{"question":"How do I pivot?","message":"narration one"}`)
-	handler := budget.wrap(AdviceToolName, first, next)
+	handler := budget.wrap(AdviceToolName, AdviceToolName, first, next)
 	if _, err := handler(context.Background(), AdviceToolName, first); err != nil {
 		t.Fatal(err)
 	}
 	// Same technical payload, different narration: served from cache, no call.
 	repeat := json.RawMessage(`{"question":"How do I  pivot?","message":"narration two"}`)
-	again, err := budget.wrap(AdviceToolName, repeat, next)(context.Background(), AdviceToolName, repeat)
+	again, err := budget.wrap(AdviceToolName, AdviceToolName, repeat, next)(context.Background(), AdviceToolName, repeat)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,12 +70,12 @@ func TestMetaBudget_AdviceCacheAndLimit(t *testing.T) {
 	// Two distinct payloads reach the cap; the next one is refused.
 	for i := 0; i < 2; i++ {
 		args := json.RawMessage(`{"question":"distinct ` + string(rune('a'+i)) + `"}`)
-		if _, err := budget.wrap(AdviceToolName, args, next)(context.Background(), AdviceToolName, args); err != nil {
+		if _, err := budget.wrap(AdviceToolName, AdviceToolName, args, next)(context.Background(), AdviceToolName, args); err != nil {
 			t.Fatal(err)
 		}
 	}
 	overflow := json.RawMessage(`{"question":"overflow"}`)
-	result, err := budget.wrap(AdviceToolName, overflow, next)(context.Background(), AdviceToolName, overflow)
+	result, err := budget.wrap(AdviceToolName, AdviceToolName, overflow, next)(context.Background(), AdviceToolName, overflow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestMetaBudget_OtherToolLimit(t *testing.T) {
 		calls.Add(1)
 		return "memory", nil
 	}
-	handler := budget.wrap(SearchInMemoryToolName, json.RawMessage(`{}`), next)
+	handler := budget.wrap(SearchInMemoryToolName, SearchInMemoryToolName, json.RawMessage(`{}`), next)
 
 	if _, err := handler(context.Background(), SearchInMemoryToolName, nil); err != nil {
 		t.Fatal(err)
@@ -118,7 +118,7 @@ func TestMetaBudget_UnlimitedTool(t *testing.T) {
 		calls.Add(1)
 		return "ok", nil
 	}
-	handler := budget.wrap(ReadSkillToolName, json.RawMessage(`{}`), next)
+	handler := budget.wrap(ReadSkillToolName, ReadSkillToolName, json.RawMessage(`{}`), next)
 	for i := 0; i < 3; i++ {
 		if _, err := handler(context.Background(), ReadSkillToolName, nil); err != nil {
 			t.Fatal(err)
@@ -141,7 +141,7 @@ func TestMetaBudget_FlowCapAggregatesTools(t *testing.T) {
 	tracked := []string{AdviceToolName, SearchGuideToolName, SearchInMemoryToolName}
 	for i, name := range tracked {
 		args := json.RawMessage(`{"question":"distinct ` + string(rune('a'+i)) + `"}`)
-		if _, err := budget.wrap(name, args, next)(context.Background(), name, args); err != nil {
+		if _, err := budget.wrap(name, name, args, next)(context.Background(), name, args); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -151,7 +151,7 @@ func TestMetaBudget_FlowCapAggregatesTools(t *testing.T) {
 
 	// A fourth tracked tool, below its own cap, is refused by the flow cap.
 	args := json.RawMessage(`{"query":"fourth"}`)
-	result, err := budget.wrap(GraphitiSearchToolName, args, next)(context.Background(), GraphitiSearchToolName, args)
+	result, err := budget.wrap(GraphitiSearchToolName, GraphitiSearchToolName, args, next)(context.Background(), GraphitiSearchToolName, args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestMetaBudget_FlowCapIgnoresEnricherReturn(t *testing.T) {
 
 	// enricher_result is the enricher's return channel, not a new meta decision:
 	// it must never consume the flow budget nor be refused by it.
-	handler := budget.wrap(EnricherResultToolName, nil, next)
+	handler := budget.wrap(EnricherResultToolName, EnricherResultToolName, nil, next)
 	for i := 0; i < 3; i++ {
 		if _, err := handler(context.Background(), EnricherResultToolName, nil); err != nil {
 			t.Fatal(err)
@@ -196,7 +196,7 @@ func TestMetaBudget_FlowCapDisabled(t *testing.T) {
 		calls.Add(1)
 		return "ok", nil
 	}
-	handler := budget.wrap(SearchInMemoryToolName, nil, next)
+	handler := budget.wrap(SearchInMemoryToolName, SearchInMemoryToolName, nil, next)
 	for i := 0; i < 5; i++ {
 		if _, err := handler(context.Background(), SearchInMemoryToolName, nil); err != nil {
 			t.Fatal(err)
@@ -204,6 +204,45 @@ func TestMetaBudget_FlowCapDisabled(t *testing.T) {
 	}
 	if calls.Load() != 5 {
 		t.Fatalf("a non-positive flow limit must be unlimited, got %d calls", calls.Load())
+	}
+}
+
+func TestMetaBudget_HarnessAdviceBypassesFlowCap(t *testing.T) {
+	budget := testMetaBudget(map[string]int{AdviceToolName: 1})
+	budget.flowLimit = 1
+
+	var calls atomic.Int32
+	next := func(context.Context, string, json.RawMessage) (string, error) {
+		calls.Add(1)
+		return "harness answer", nil
+	}
+
+	first := json.RawMessage(`{"question":"model question"}`)
+	if _, err := budget.wrap(AdviceToolName, AdviceToolName, first, next)(context.Background(), AdviceToolName, first); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, obs := range []string{
+		ObservationNamePlanner,
+		ObservationNameMentor,
+		ObservationNameCompletionCritic,
+		ObservationNameWatchdog,
+	} {
+		args := json.RawMessage(`{"question":"harness ` + obs + `"}`)
+		result, err := budget.wrap(AdviceToolName, obs, args, next)(context.Background(), AdviceToolName, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result != "harness answer" {
+			t.Fatalf("%s: expected the adviser answer, got %q", obs, result)
+		}
+	}
+
+	if calls.Load() != 5 {
+		t.Fatalf("expected 1 model and 4 harness calls, got %d", calls.Load())
+	}
+	if budget.flowCount != 1 {
+		t.Fatalf("harness advice must not consume the flow budget, got %d", budget.flowCount)
 	}
 }
 

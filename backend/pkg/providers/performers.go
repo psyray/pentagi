@@ -836,12 +836,10 @@ func (fp *flowProvider) performPlanner(
 	ctx, span := obs.Observer.NewSpan(ctx, obs.SpanKindInternal, "providers.flowProvider.performPlanner")
 	defer span.End()
 
-	toolCallID := templates.GenerateFromPattern(fp.tcIDTemplate, tools.AdviceToolName)
 	logger := logrus.WithContext(ctx).WithFields(logrus.Fields{
-		"task_id":      taskID,
-		"subtask_id":   subtaskID,
-		"agent_type":   string(opt),
-		"tool_call_id": toolCallID,
+		"task_id":    taskID,
+		"subtask_id": subtaskID,
+		"agent_type": string(opt),
 	})
 
 	logger.Debug("requesting task plan from adviser (planner)")
@@ -857,18 +855,8 @@ func (fp *flowProvider) performPlanner(
 		return "", fmt.Errorf("failed to render task planner question: %w", err)
 	}
 
-	// 2. Call adviser handler with custom observation name "planner"
-	askAdvice := tools.AskAdvice{
-		Question: planQuestion,
-	}
-
-	askAdviceJSON, err := json.Marshal(askAdvice)
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal ask advice: %w", err)
-	}
-
-	logger.Debug("executing adviser handler for task planning")
-	plan, err := executor.Execute(ctx, 0, toolCallID, tools.AdviceToolName, "planner", "", askAdviceJSON)
+	// 2. Call adviser handler with the planner observation name.
+	plan, err := fp.performAdviserQuestion(ctx, taskID, subtaskID, executor, tools.ObservationNamePlanner, planQuestion)
 	if err != nil {
 		return "", fmt.Errorf("failed to execute adviser handler: %w", err)
 	}
@@ -905,14 +893,12 @@ func (fp *flowProvider) performMentor(
 		return "", fmt.Errorf("last tool call function call is nil")
 	}
 
-	toolCallID := templates.GenerateFromPattern(fp.tcIDTemplate, tools.AdviceToolName)
 	logger := logrus.WithContext(ctx).WithFields(logrus.Fields{
 		"chain_id":       chainID,
 		"task_id":        taskID,
 		"subtask_id":     subtaskID,
 		"last_tool_name": lastToolCall.FunctionCall.Name,
 		"agent_type":     string(opt),
-		"tool_call_id":   toolCallID,
 	})
 
 	logger.Debug("invoking execution adviser for progress monitoring (mentor)")
@@ -951,18 +937,9 @@ func (fp *flowProvider) performMentor(
 		return "", fmt.Errorf("failed to render execution monitor question: %w", err)
 	}
 
-	// 6. Call adviser handler with custom observation name "mentor"
-	askAdvice := tools.AskAdvice{
-		Question: question,
-	}
-
-	askAdviceJSON, err := json.Marshal(askAdvice)
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal ask advice: %w", err)
-	}
-
+	// 6. Call adviser handler with the mentor observation name.
 	logger.Debug("executing adviser handler for execution monitoring")
-	result, err := executor.Execute(ctx, 0, toolCallID, tools.AdviceToolName, "mentor", "", askAdviceJSON)
+	result, err := fp.performAdviserQuestion(ctx, taskID, subtaskID, executor, tools.ObservationNameMentor, question)
 	if err != nil {
 		return "", fmt.Errorf("failed to execute adviser handler: %w", err)
 	}
@@ -1024,12 +1001,6 @@ func (fp *flowProvider) performCompletionCritic(
 	evidence := string(recentJSON) + "\n" + string(callsJSON)
 	question := fmt.Sprintf(completionCriticQuestion, subtaskDesc, cutString(evidence, 12000))
 
-	toolCallID := templates.GenerateFromPattern(fp.tcIDTemplate, tools.AdviceToolName)
-	askAdviceJSON, err := json.Marshal(tools.AskAdvice{Question: question})
-	if err != nil {
-		return false, ""
-	}
-
 	logger := logrus.WithContext(ctx).WithFields(logrus.Fields{
 		"chain_id":   chainID,
 		"task_id":    taskID,
@@ -1037,7 +1008,7 @@ func (fp *flowProvider) performCompletionCritic(
 		"agent_type": string(opt),
 	})
 
-	result, err := executor.Execute(ctx, 0, toolCallID, tools.AdviceToolName, "completion_critic", "", askAdviceJSON)
+	result, err := fp.performAdviserQuestion(ctx, taskID, subtaskID, executor, tools.ObservationNameCompletionCritic, question)
 	if err != nil {
 		logger.WithError(err).Warn("failed to invoke the completion critic, keeping the subtask open")
 
@@ -1049,6 +1020,71 @@ func (fp *flowProvider) performCompletionCritic(
 	}
 
 	return false, cutString(result, 400)
+}
+
+// performAdviserQuestion sends one harness-initiated consultation to the adviser
+// handler. The observation name identifies the caller so the meta budget can keep
+// the harness control loop reachable after the flow meta budget is spent.
+func (fp *flowProvider) performAdviserQuestion(
+	ctx context.Context,
+	taskID, subtaskID *int64,
+	executor tools.ContextToolsExecutor,
+	obsName, question string,
+) (string, error) {
+	ctx, span := obs.Observer.NewSpan(ctx, obs.SpanKindInternal, "providers.flowProvider.performAdviserQuestion")
+	defer span.End()
+
+	toolCallID := templates.GenerateFromPattern(fp.tcIDTemplate, tools.AdviceToolName)
+	askAdviceJSON, err := json.Marshal(tools.AskAdvice{Question: question})
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal ask advice: %w", err)
+	}
+
+	result, err := executor.Execute(ctx, 0, toolCallID, tools.AdviceToolName, obsName, "", askAdviceJSON)
+	if err != nil {
+		return "", fmt.Errorf("failed to execute adviser handler: %w", err)
+	}
+
+	return result, nil
+}
+
+const watchdogAdvisoryQuestion = `You are the progress watchdog reviewer. %s
+
+Recent tool calls:
+%s
+
+Assess only whether this subtask can still produce a target-observable result as written. The existing CLOSE state means the objective is already met; it is not the right token here. Use ABORT when the subtask as written is impossible or self-contradictory.
+
+Answer with exactly one final line:
+Verdict: EXEC
+Verdict: PLAN
+Verdict: ABORT
+
+- EXEC: name the single target probe to run now.
+- PLAN: name the different approach that reaches the target.
+- ABORT: state the contradiction in one sentence.
+`
+
+func (fp *flowProvider) performWatchdogAdvisory(
+	ctx context.Context,
+	taskID, subtaskID *int64,
+	chain []llms.MessageContent,
+	executor tools.ContextToolsExecutor,
+	watchdog *progressWatchdog,
+	now time.Time,
+) (string, error) {
+	if watchdog == nil {
+		return "", nil
+	}
+
+	calls := extractToolCallsFromChain(chain)
+	if len(calls) > 8 {
+		calls = calls[len(calls)-8:]
+	}
+	evidence, _ := json.Marshal(calls)
+	question := fmt.Sprintf(watchdogAdvisoryQuestion, watchdog.advisoryFacts(now), cutString(string(evidence), 8000))
+
+	return fp.performAdviserQuestion(ctx, taskID, subtaskID, executor, tools.ObservationNameWatchdog, question)
 }
 
 func (fp *flowProvider) performSimpleChain(

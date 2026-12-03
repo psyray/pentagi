@@ -10,7 +10,33 @@ import (
 	"sync"
 
 	"pentagi/pkg/config"
+
+	"github.com/sirupsen/logrus"
 )
+
+// Harness-initiated adviser calls (planner, mentor, completion critic, progress
+// watchdog) are part of the control loop, not model-requested meta work. They
+// must stay reachable after the flow meta budget is spent, otherwise the harness
+// silences its own loop-breaker.
+const (
+	ObservationNamePlanner          = "planner"
+	ObservationNameMentor           = "mentor"
+	ObservationNameCompletionCritic = "completion_critic"
+	ObservationNameWatchdog         = "watchdog"
+)
+
+var harnessAdviceOrigins = map[string]struct{}{
+	ObservationNamePlanner:          {},
+	ObservationNameMentor:           {},
+	ObservationNameCompletionCritic: {},
+	ObservationNameWatchdog:         {},
+}
+
+func isHarnessAdviceOrigin(obsName string) bool {
+	_, ok := harnessAdviceOrigins[obsName]
+
+	return ok
+}
 
 // metaBudget caps the tools that do not act on the target. One instance is
 // created per flow by NewFlowToolsExecutor and shared by every agent executor,
@@ -142,8 +168,13 @@ func (b *metaBudget) rememberAdvice(key, result string) {
 // wrap decorates a handler with the budget and the advice cache. The returned
 // handler reports an exhausted budget as a normal result (never as an error):
 // the model must be able to read the message and act on the target.
-func (b *metaBudget) wrap(name string, args json.RawMessage, next ExecutorHandler) ExecutorHandler {
+func (b *metaBudget) wrap(name, obsName string, args json.RawMessage, next ExecutorHandler) ExecutorHandler {
 	if b == nil || next == nil {
+		return next
+	}
+	if name == AdviceToolName && isHarnessAdviceOrigin(obsName) {
+		logrus.WithField("observation", obsName).Debug("harness adviser call bypasses the meta budget")
+
 		return next
 	}
 	if _, tracked := metaFlowTools[name]; !tracked {
