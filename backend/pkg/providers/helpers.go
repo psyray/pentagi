@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -287,6 +289,241 @@ func (emd *executionMonitor) reset() {
 	emd.sameToolCount = 0
 	emd.totalCallCount = 0
 	emd.lastToolName = ""
+}
+
+// adviserVerdict is the state the adviser (mentor) emitted for a consultation.
+type adviserVerdict int
+
+const (
+	adviserVerdictUnknown adviserVerdict = iota
+	adviserVerdictPlan
+	adviserVerdictExec
+	adviserVerdictClose
+	adviserVerdictAbort
+)
+
+// parseAdviserVerdict extracts the state the adviser emitted. The adviser is
+// instructed (verdict_state_machine prompt block) to emit one state per
+// consultation, in practice as "## Verdict: CLOSE" or "**Verdict: PLAN**". It
+// takes the LAST "Verdict: ..." occurrence (the final decision), and treats an
+// explicit completion-lag verdict as a close request. Returns unknown when no
+// state is present, so the caller never forces a close on a bare analysis.
+func parseAdviserVerdict(answer string) adviserVerdict {
+	lower := strings.ToLower(answer)
+	if lower == "" {
+		return adviserVerdictUnknown
+	}
+
+	last := adviserVerdictUnknown
+	parts := strings.Split(lower, "verdict")
+	for i := 1; i < len(parts); i++ {
+		head := strings.TrimLeft(parts[i], " :-*\t\r\n")
+		switch {
+		case strings.HasPrefix(head, "close"):
+			last = adviserVerdictClose
+		case strings.HasPrefix(head, "abort"):
+			last = adviserVerdictAbort
+		case strings.HasPrefix(head, "exec"):
+			last = adviserVerdictExec
+		case strings.HasPrefix(head, "plan"):
+			last = adviserVerdictPlan
+		}
+	}
+	if last != adviserVerdictUnknown {
+		return last
+	}
+	if strings.Contains(lower, "completion lag") || strings.Contains(lower, "completion_lag") {
+		return adviserVerdictClose
+	}
+
+	return adviserVerdictUnknown
+}
+
+// closureDecision is the outcome of a closure-detector evaluation.
+type closureDecision int
+
+const (
+	closureContinue closureDecision = iota // keep running normally
+	closureVerify                          // a close signal is idle-confirmed: ask the completion critic
+	closureForce                           // verified: enter the graceful shutdown phase now
+	closureAbort                           // the adviser declared the task impossible: graceful shutdown, no critic
+)
+
+// maxCompletionCriticCalls caps the adversarial completion checks per agent
+// chain. A critic that keeps rejecting must not be re-asked forever: after this
+// many calls the chain keeps working until the model or the adviser raises a
+// new close signal.
+const maxCompletionCriticCalls = 2
+
+// closureDetector turns an adviser close verdict into a VERIFIED decision instead
+// of a blind order. Two stages gate the forced closure so a subtask that is still
+// making progress (a long exploitation, a slow web chain, a code audit) is never
+// cut:
+//
+//  1. deterministic: when the critic is disabled, a close verdict only counts
+//     once the subtask is idle on new evidence, i.e. no new tool-output
+//     fingerprint for minIdleCalls calls. A subtask that keeps producing distinct
+//     output is still progressing, so the close signal is ignored (the counter is
+//     not incremented).
+//  2. adversarial: when the critic is enabled, consecutive close verdicts ask an
+//     independent completion critic to confirm the objective is genuinely met,
+//     regardless of new tool output. New-but-redundant evidence (re-reading the
+//     same file, re-running the same check) is exactly what a completion-lag
+//     chain produces, so the idle gate cannot be the only trigger.
+//
+// A PLAN or EXEC verdict resets the close counter. There is no tool-call cap: a
+// long subtask is not a blocked subtask.
+type closureDetector struct {
+	enabled        bool
+	closeThreshold int  // consecutive close verdicts required
+	minIdleCalls   int  // idle tool calls (no new output fingerprint) required when the critic is off
+	criticEnabled  bool // require the stage-2 completion critic before forcing
+	abortLimit     int  // consecutive ABORT verdicts required for a blocked shutdown
+
+	closeSignals    int
+	abortSignals    int
+	lastFingerprint string
+	idleCalls       int
+	criticConfirmed bool
+	criticCalls     int // completion critic invocations in this chain
+}
+
+// observeResult records a tool output. A new distinct fingerprint means the
+// subtask is still producing new evidence (progress), which resets the idle
+// count; an identical or empty output counts as idle.
+func (cd *closureDetector) observeResult(result string) {
+	fp := outputFingerprint(result)
+	if fp != "" && fp != cd.lastFingerprint {
+		cd.lastFingerprint = fp
+		cd.idleCalls = 0
+
+		return
+	}
+	cd.idleCalls++
+}
+
+// observeVerdict records an adviser (mentor) answer. A close verdict (CLOSE or
+// completion lag) increments the consecutive counter; an explicit PLAN or EXEC
+// resets it, so only a persisting close request is ever considered. An answer
+// with no state (bare analysis) leaves the counter untouched.
+func (cd *closureDetector) observeVerdict(adviserAnswer string) {
+	switch parseAdviserVerdict(adviserAnswer) {
+	case adviserVerdictClose:
+		cd.closeSignals++
+	case adviserVerdictAbort:
+		cd.abortSignals++
+	case adviserVerdictPlan, adviserVerdictExec:
+		cd.closeSignals = 0
+		cd.abortSignals = 0
+		cd.criticConfirmed = false
+	}
+}
+
+// evaluate reports what the harness must do before the next model call.
+func (cd *closureDetector) evaluate() closureDecision {
+	if !cd.enabled {
+		return closureContinue
+	}
+	if cd.criticConfirmed {
+		return closureForce
+	}
+	if cd.abortLimit > 0 && cd.abortSignals >= cd.abortLimit {
+		return closureAbort
+	}
+	if cd.closeSignals < cd.closeThreshold {
+		return closureContinue
+	}
+
+	if cd.criticEnabled {
+		if cd.criticCalls >= maxCompletionCriticCalls {
+			return closureContinue
+		}
+
+		return closureVerify
+	}
+
+	if cd.idleCalls >= cd.minIdleCalls {
+		return closureForce
+	}
+
+	return closureContinue
+}
+
+// confirm records that the completion critic agreed the objective is met.
+func (cd *closureDetector) confirm() {
+	cd.criticCalls++
+	cd.criticConfirmed = true
+}
+
+// reject records that the close signal was not honoured (fresh evidence, or the
+// completion critic found the objective is not met yet). The counter is reset so
+// the chain keeps working until a new close signal is raised.
+func (cd *closureDetector) reject() {
+	cd.criticCalls++
+	cd.closeSignals = 0
+	cd.criticConfirmed = false
+}
+
+// outputFingerprint hashes a tool output for the idle-on-evidence check. The raw
+// trimmed output is hashed as-is: volatile digits or spacing only ever make the
+// fingerprint differ, which resets the idle count and keeps the subtask running
+// (the safe direction), never the opposite. Returns "" for empty output.
+func outputFingerprint(result string) string {
+	s := strings.TrimSpace(result)
+	if s == "" {
+		return ""
+	}
+	h := fnv.New64a()
+	h.Write([]byte(s))
+
+	return fmt.Sprintf("%016x", h.Sum64())
+}
+
+// completionVerdict is the critic's answer to the adversarial completion check.
+type completionVerdict int
+
+const (
+	completionUnknown completionVerdict = iota
+	completionIncomplete
+	completionComplete
+)
+
+// parseCompletionVerdict extracts the completion critic's verdict. The critic
+// prompt mandates a final line "Completion: COMPLETE" or "Completion:
+// INCOMPLETE"; INCOMPLETE is matched first because it embeds COMPLETE. A missing
+// line yields unknown, so the caller keeps working (never force on a doubt).
+func parseCompletionVerdict(answer string) completionVerdict {
+	lower := strings.ToLower(answer)
+	verdict := completionUnknown
+	parts := strings.Split(lower, "completion")
+	for i := 1; i < len(parts); i++ {
+		head := strings.TrimLeft(parts[i], " :-*\t\r\n")
+		switch {
+		case strings.HasPrefix(head, "incomplete"):
+			verdict = completionIncomplete
+		case strings.HasPrefix(head, "complete"):
+			verdict = completionComplete
+		}
+	}
+
+	return verdict
+}
+
+// closureRejectionMessage is what the harness injects when a close signal was
+// not honoured (fresh evidence, or the completion critic found gaps). It names
+// the reason so the agent knows why it keeps working instead of closing.
+func closureRejectionMessage(reason string) llms.MessageContent {
+	if reason == "" {
+		reason = "the objective is not met yet"
+	}
+
+	return llms.MessageContent{
+		Role: llms.ChatMessageTypeHuman,
+		Parts: []llms.ContentPart{
+			llms.TextContent{Text: "[harness: closure-verification] A close was requested for this subtask but the harness did not honour it: " +
+				reason + ". Keep working toward the objective and close only once it is genuinely met."},
+		},
+	}
 }
 
 func (fp *flowProvider) getTasksInfo(ctx context.Context, taskID int64) (*tasksInfo, error) {
@@ -1110,6 +1347,506 @@ func getToolCallMessage(toolCall *llms.FunctionCall) map[string]string {
 		"name": toolCall.Name,
 		"msg":  msg.Message,
 	}
+}
+
+// progressWatchdog detects a chain that is busy locally without advancing the
+// engagement. It never stops a chain by itself: it injects a targeted nudge,
+// then asks the adviser. Only two consecutive ABORT verdicts, through the
+// closure detector, can force a graceful shutdown.
+type watchdogAction int
+
+const (
+	watchdogContinue watchdogAction = iota
+	watchdogNudge
+	watchdogAdvisory
+)
+
+const (
+	watchdogMaxNudges     = 3
+	watchdogMaxAdvisories = 3
+)
+
+var (
+	watchdogIPv4Re      = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+	watchdogURLHostRe   = regexp.MustCompile(`(?i)https?://([a-z0-9][a-z0-9.-]*\.[a-z]{2,})`)
+	watchdogHostRe      = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:htb|local|lan|internal|corp|cloud|com|net|org|io|fr|eu)\b`)
+	watchdogLocalPathRe = regexp.MustCompile(`(?:/work/[^\s"']+|[A-Za-z0-9_./-]+\.(?:py|sh|md|json|txt|tex|log|yaml|yml|toml))`)
+)
+
+var watchdogNetworkTools = map[string]struct{}{
+	"curl": {}, "wget": {}, "nmap": {}, "nc": {}, "ncat": {}, "netcat": {},
+	"ssh": {}, "scp": {}, "sftp": {}, "ffuf": {}, "gobuster": {}, "feroxbuster": {},
+	"httpx": {}, "whatweb": {}, "nikto": {}, "sqlmap": {}, "hydra": {}, "wpscan": {},
+	"dig": {}, "host": {}, "ping": {}, "nslookup": {}, "smbclient": {}, "impacket": {},
+	"netexec": {}, "nxc": {}, "crackmapexec": {}, "evil-winrm": {}, "sshpass": {},
+	"python3": {}, "python": {}, "ruby": {}, "perl": {}, "node": {}, "php": {},
+	"bash": {}, "sh": {}, "zsh": {},
+}
+
+type progressWatchdog struct {
+	enabled        bool
+	adviserEnabled bool
+	title          string
+	subtaskType    string
+	targets        []string
+	stallCalls     int
+	repeatLimit    int
+	budgetFactor   int
+	budgetSeconds  int
+	anchor         time.Time
+
+	callsTotal         int
+	callsSinceContact  int
+	nudges             int
+	advisories         int
+	toolCounts         map[string]int
+	lastPath           string
+	pathRepeats        int
+	lastTriggerCalls   int
+	lastTriggerPath    string
+	lastTriggerRepeats int
+	lastTriggerReason  string
+	budgetFired        bool
+	contactSeen        bool
+}
+
+// extractTargets pulls IPv4 addresses, URL hosts and known hostnames out of the
+// plan texts. Loopback and unspecified addresses are ignored: they are never a
+// live engagement target.
+func extractTargets(texts ...string) []string {
+	seen := map[string]struct{}{}
+	var out []string
+
+	add := func(value string) {
+		value = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "."))
+		if value == "" || strings.HasPrefix(value, "127.") || value == "0.0.0.0" || value == "localhost" || value == "::1" {
+			return
+		}
+		if _, ok := seen[value]; ok {
+			return
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+
+	for _, text := range texts {
+		for _, value := range watchdogIPv4Re.FindAllString(text, -1) {
+			add(value)
+		}
+		for _, match := range watchdogURLHostRe.FindAllStringSubmatch(text, -1) {
+			if len(match) > 1 {
+				add(match[1])
+			}
+		}
+		for _, value := range watchdogHostRe.FindAllString(text, -1) {
+			add(value)
+		}
+	}
+
+	return out
+}
+
+// toolArgsText returns the actionable text of a tool call: the terminal command,
+// the browser URL or the file path. Falling back to the raw JSON is safe: the
+// target matcher still requires a network tool invocation.
+func toolArgsText(args []byte) string {
+	var payload struct {
+		Input string `json:"input"`
+		URL   string `json:"url"`
+		Path  string `json:"path"`
+	}
+	if err := json.Unmarshal(args, &payload); err == nil {
+		switch {
+		case payload.Input != "":
+			return payload.Input
+		case payload.URL != "":
+			return payload.URL
+		case payload.Path != "":
+			return payload.Path
+		}
+	}
+
+	return string(args)
+}
+
+// toolTouchesTarget only observes tools that act on the target. Delegations and
+// meta tools never count, even when their text cites the target. A terminal
+// command counts only when a network tool and a declared target appear on the
+// same line; heredoc bodies are skipped so writing a local script is not a probe.
+func toolTouchesTarget(name string, args []byte, targets []string) bool {
+	if len(targets) == 0 {
+		return false
+	}
+
+	switch name {
+	case tools.TerminalToolName:
+		for _, line := range strings.Split(toolArgsText(args), "\n") {
+			if watchdogLineTouchesTarget(line, targets) {
+				return true
+			}
+		}
+
+		return false
+	case tools.BrowserToolName:
+		u, err := url.Parse(strings.TrimSpace(toolArgsText(args)))
+		if err != nil || u.Hostname() == "" {
+			return false
+		}
+		host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+		for _, target := range targets {
+			if host == target || strings.HasSuffix(host, "."+target) {
+				return true
+			}
+		}
+
+		return false
+	default:
+		return false
+	}
+}
+
+func watchdogLineTouchesTarget(line string, targets []string) bool {
+	if strings.Contains(line, "<<") || !lineHasNetworkTool(line) {
+		return false
+	}
+	lower := strings.ToLower(line)
+	for _, target := range targets {
+		if strings.Contains(lower, target) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func lineHasNetworkTool(line string) bool {
+	fields := strings.FieldsFunc(line, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || r == '.' || r == '/')
+	})
+	for _, field := range fields {
+		if _, ok := watchdogNetworkTools[path.Base(strings.ToLower(field))]; ok {
+			return true
+		}
+	}
+
+	return false
+}
+
+// localArtifactPath returns the local work artifact a terminal or file call
+// touches, preferring a /work file with a work extension over a directory.
+func localArtifactPath(name string, args []byte) string {
+	switch name {
+	case tools.TerminalToolName, tools.FileToolName:
+	default:
+		return ""
+	}
+
+	matches := watchdogLocalPathRe.FindAllString(toolArgsText(args), -1)
+	for _, match := range matches {
+		if strings.HasPrefix(match, "/work/") && hasWorkExtension(match) {
+			return match
+		}
+	}
+	for _, match := range matches {
+		if hasWorkExtension(match) {
+			return path.Base(match)
+		}
+	}
+	for _, match := range matches {
+		if strings.HasPrefix(match, "/work/") {
+			return match
+		}
+	}
+
+	return ""
+}
+
+func hasWorkExtension(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".py", ".sh", ".md", ".json", ".txt", ".tex", ".log", ".yaml", ".yml", ".toml":
+		return true
+	default:
+		return false
+	}
+}
+
+func subtaskExpectsTarget(subtaskType string, targets []string) bool {
+	if len(targets) == 0 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(subtaskType)) {
+	case "setup", "reporting", "coding":
+		return false
+	default:
+		return true
+	}
+}
+
+func stallThreshold(subtaskType string, base int) int {
+	if base <= 0 {
+		base = 40
+	}
+	switch strings.ToLower(strings.TrimSpace(subtaskType)) {
+	case "exploitation", "credential-access", "privilege-escalation", "collection", "exfiltration":
+		return base * 2
+	default:
+		return base
+	}
+}
+
+// observe records one tool call and reports the action the harness must take.
+// It performs no I/O and never returns an error: the watchdog is fail-open.
+func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watchdogAction {
+	if w == nil || !w.enabled {
+		return watchdogContinue
+	}
+
+	w.callsTotal++
+	if w.toolCounts == nil {
+		w.toolCounts = map[string]int{}
+	}
+	w.toolCounts[name]++
+
+	if toolTouchesTarget(name, args, w.targets) {
+		w.contactSeen = true
+		w.callsSinceContact = 0
+		w.lastPath = ""
+		w.pathRepeats = 0
+
+		return watchdogContinue
+	}
+
+	w.callsSinceContact++
+
+	if p := localArtifactPath(name, args); p != "" {
+		if p == w.lastPath {
+			w.pathRepeats++
+		} else {
+			w.lastPath = p
+			w.pathRepeats = 1
+		}
+	}
+
+	if !w.budgetFired && w.budgetSeconds > 0 && w.budgetFactor > 0 && !w.anchor.IsZero() {
+		if now.Sub(w.anchor) > time.Duration(w.budgetFactor*w.budgetSeconds)*time.Second {
+			w.budgetFired = true
+			w.lastTriggerReason = "budget"
+
+			return w.nextAction()
+		}
+	}
+
+	if w.callsSinceContact >= w.stallCalls {
+		w.lastTriggerReason = "stall"
+
+		return w.nextAction()
+	}
+
+	if w.lastPath != "" && w.pathRepeats >= w.repeatLimit {
+		w.lastTriggerReason = "local_repeat"
+
+		return w.nextAction()
+	}
+
+	return watchdogContinue
+}
+
+func (w *progressWatchdog) nextAction() watchdogAction {
+	w.lastTriggerCalls = w.callsSinceContact
+	w.lastTriggerPath = w.lastPath
+	w.lastTriggerRepeats = w.pathRepeats
+	w.callsSinceContact = 0
+	w.pathRepeats = 0
+
+	if w.adviserEnabled && w.advisories < w.nudges && w.advisories < watchdogMaxAdvisories {
+		w.advisories++
+
+		return watchdogAdvisory
+	}
+	if w.nudges < watchdogMaxNudges {
+		w.nudges++
+
+		return watchdogNudge
+	}
+	if !w.adviserEnabled || w.advisories >= watchdogMaxAdvisories {
+		return watchdogContinue
+	}
+
+	w.advisories++
+
+	return watchdogAdvisory
+}
+
+func (w *progressWatchdog) nudgeMessage(now time.Time) string {
+	elapsed := "unknown"
+	if !w.anchor.IsZero() {
+		elapsed = now.Sub(w.anchor).Round(time.Second).String()
+	}
+	budget := "none"
+	if w.budgetSeconds > 0 {
+		budget = fmt.Sprintf("%ds", w.budgetSeconds)
+	}
+	targets := w.targets
+	if len(targets) > 3 {
+		targets = targets[:3]
+	}
+	reason := ""
+	switch w.lastTriggerReason {
+	case "budget":
+		reason = fmt.Sprintf(" (planned budget %s exceeded)", budget)
+	case "local_repeat":
+		reason = fmt.Sprintf(" (same local artifact read %d times)", w.lastTriggerRepeats)
+	}
+
+	return fmt.Sprintf(`<progress_watchdog>
+No interaction with the declared target(s) in the last %d tool calls%s (subtask type: %s, elapsed %s, planned budget %s).
+Declared target(s): %s.
+Recent activity: %s.
+This subtask cannot be validated locally. Run the smallest target probe now (send the first payload or request and read the response), then decide. Do not build more local tooling before that probe.
+If the objective is impossible or self-contradictory as written, close this subtask as blocked and state the contradiction in one sentence.
+</progress_watchdog>`, w.lastTriggerCalls, reason, w.typeOrUnspecified(), elapsed, budget, strings.Join(targets, ", "), w.recentSummary())
+}
+
+func (w *progressWatchdog) advisoryFacts(now time.Time) string {
+	elapsed := "unknown"
+	if !w.anchor.IsZero() {
+		elapsed = now.Sub(w.anchor).Round(time.Second).String()
+	}
+	budget := "none"
+	if w.budgetSeconds > 0 {
+		budget = fmt.Sprintf("%ds", w.budgetSeconds)
+	}
+
+	return fmt.Sprintf("An agent has spent %d tool calls in subtask %q (type %s) without any interaction with the declared target(s) %s. Elapsed %s, planned budget %s. Trigger: %s. Recent activity: %s.", w.lastTriggerCalls, w.title, w.typeOrUnspecified(), strings.Join(w.targets, ", "), elapsed, budget, w.lastTriggerReason, w.recentSummary())
+}
+
+func (w *progressWatchdog) recentSummary() string {
+	type entry struct {
+		name  string
+		count int
+	}
+	entries := make([]entry, 0, len(w.toolCounts))
+	for name, count := range w.toolCounts {
+		entries = append(entries, entry{name: name, count: count})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].count != entries[j].count {
+			return entries[i].count > entries[j].count
+		}
+
+		return entries[i].name < entries[j].name
+	})
+	parts := make([]string, 0, 4)
+	for i, e := range entries {
+		if i >= 3 {
+			break
+		}
+		parts = append(parts, fmt.Sprintf("%s x%d", e.name, e.count))
+	}
+	if w.lastTriggerPath != "" {
+		parts = append(parts, fmt.Sprintf("local path %s x%d", w.lastTriggerPath, w.lastTriggerRepeats))
+	}
+	if len(parts) == 0 {
+		return "none"
+	}
+
+	return strings.Join(parts, ", ")
+}
+
+func (w *progressWatchdog) typeOrUnspecified() string {
+	if strings.TrimSpace(w.subtaskType) == "" {
+		return "unspecified"
+	}
+
+	return w.subtaskType
+}
+
+func formatWatchdogResponse(original, nudge string) string {
+	if nudge == "" {
+		return original
+	}
+
+	return original + "\n\n" + nudge
+}
+
+// newProgressWatchdog loads the subtask and task texts, extracts the declared
+// targets and returns nil when the watchdog does not apply. Every failure is
+// fail-open: the chain runs exactly as before.
+func (fp *flowProvider) newProgressWatchdog(ctx context.Context, taskID, subtaskID *int64) *progressWatchdog {
+	if !fp.progressWatchdogEnabled || subtaskID == nil || fp.db == nil {
+		return nil
+	}
+
+	subtask, err := fp.db.GetSubtask(ctx, *subtaskID)
+	if err != nil {
+		logrus.WithContext(ctx).WithError(err).Debug("progress watchdog disabled: subtask unavailable")
+
+		return nil
+	}
+
+	subtaskType := ""
+	if subtask.Type.Valid {
+		subtaskType = subtask.Type.String
+	}
+
+	texts := []string{subtask.Title, subtask.Description}
+	if taskID != nil {
+		if task, err := fp.db.GetTask(ctx, *taskID); err == nil {
+			texts = append(texts, task.Input)
+		}
+	}
+	texts = append(texts, fp.flowInput)
+
+	targets := extractTargets(texts...)
+	if !subtaskExpectsTarget(subtaskType, targets) {
+		logrus.WithContext(ctx).WithFields(logrus.Fields{
+			"subtask_id":   *subtaskID,
+			"subtask_type": subtaskType,
+			"targets":      targets,
+		}).Debug("progress watchdog disabled: no target or exempt subtask type")
+
+		return nil
+	}
+
+	budgetSeconds := 0
+	if subtask.BudgetSeconds.Valid {
+		budgetSeconds = int(subtask.BudgetSeconds.Int32)
+	}
+	anchor := time.Now()
+	if subtask.CreatedAt.Valid {
+		anchor = subtask.CreatedAt.Time
+	}
+	repeatLimit := fp.progressLocalRepeatLimit
+	if repeatLimit <= 0 {
+		repeatLimit = 12
+	}
+	budgetFactor := fp.progressBudgetFactor
+	if budgetFactor <= 0 {
+		budgetFactor = 3
+	}
+
+	watchdog := &progressWatchdog{
+		enabled:        true,
+		adviserEnabled: fp.progressAdviserEnabled,
+		title:          subtask.Title,
+		subtaskType:    subtaskType,
+		targets:        targets,
+		stallCalls:     stallThreshold(subtaskType, fp.progressStallCalls),
+		repeatLimit:    repeatLimit,
+		budgetFactor:   budgetFactor,
+		budgetSeconds:  budgetSeconds,
+		anchor:         anchor,
+		toolCounts:     map[string]int{},
+	}
+
+	logrus.WithContext(ctx).WithFields(logrus.Fields{
+		"subtask_id":   *subtaskID,
+		"subtask_type": subtaskType,
+		"targets":      targets,
+		"stall_calls":  watchdog.stallCalls,
+	}).Debug("progress watchdog enabled")
+
+	return watchdog
 }
 
 // getRecentMessages returns the last section messages from the chain
