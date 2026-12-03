@@ -122,6 +122,34 @@ type Config struct {
 	EmbeddingProvider      string `env:"EMBEDDING_PROVIDER" envDefault:"openai"`
 	EmbeddingMaxTextBytes  int    `env:"EMBEDDING_MAX_TEXT_BYTES" envDefault:"8192"`
 
+	// === Knowledge Base Configuration ===
+	// KnowledgeSharedSearch lets agents read and deduplicate every user's
+	// knowledge documents. The secure default keeps each user's documents
+	// private to that user; a single-user deployment can opt back into the
+	// historical shared store.
+	KnowledgeSharedSearch bool `env:"KNOWLEDGE_SHARED_SEARCH" envDefault:"false"`
+
+	// SkillCatalogueEnabled injects a compact skill catalogue into the system
+	// prompts of the agents that plan and act. Disabling it is the control arm
+	// of an A/B run.
+	SkillCatalogueEnabled bool `env:"SKILL_CATALOGUE_ENABLED" envDefault:"true"`
+	// SkillCatalogueLimit caps the number of entries in that catalogue.
+	SkillCatalogueLimit int `env:"SKILL_CATALOGUE_LIMIT" envDefault:"40"`
+	// SkillCatalogueIncludeDrafts adds draft skills to the catalogue. Keep it
+	// off outside a test instance so unfinished procedures are not advertised.
+	SkillCatalogueIncludeDrafts bool `env:"SKILL_CATALOGUE_INCLUDE_DRAFTS" envDefault:"false"`
+	// SkillDetectorsPath replaces the bundled detection rules with a YAML file.
+	// Empty keeps the rules embedded in the binary.
+	SkillDetectorsPath string `env:"SKILL_DETECTORS_PATH" envDefault:""`
+
+	// IngestURL is the base URL of the document ingestion sidecar (PDF, DOCX,
+	// HTML, ZIP to markdown). Empty disables the file import endpoint.
+	IngestURL string `env:"INGEST_URL" envDefault:""`
+	// IngestToken is the shared secret sent as X-Ingest-Token.
+	IngestToken string `env:"INGEST_TOKEN" envDefault:""`
+	// IngestTimeout bounds one extraction call, in seconds.
+	IngestTimeout int `env:"INGEST_TIMEOUT" envDefault:"180"`
+
 	// === Chain Summarization Engine ===
 	SummarizerPreserveLast   bool `env:"SUMMARIZER_PRESERVE_LAST" envDefault:"true"`
 	SummarizerUseQA          bool `env:"SUMMARIZER_USE_QA" envDefault:"true"`
@@ -131,6 +159,21 @@ type Config struct {
 	SummarizerMaxQASections  int  `env:"SUMMARIZER_MAX_QA_SECTIONS" envDefault:"10"`
 	SummarizerMaxQABytes     int  `env:"SUMMARIZER_MAX_QA_BYTES" envDefault:"65536"`
 	SummarizerKeepQASections int  `env:"SUMMARIZER_KEEP_QA_SECTIONS" envDefault:"1"`
+
+	// === Reports (fork extended-version section 6): AI-generated documents ===
+	// Soft agent-time budgets in seconds; 0 disables the cap (report runs to the
+	// end of its templates). Streaming updates are throttled to avoid flooding
+	// the graphql-ws connection; the record digest is capped and compacted
+	// through the same summarizer machinery when it exceeds the byte limit.
+	ReportEnabled              bool `env:"REPORT_ENABLED" envDefault:"true"`
+	ReportControlBudgetSec     int  `env:"REPORT_CONTROL_NODE_BUDGET_SECONDS" envDefault:"900"`
+	ReportContentBudgetSec     int  `env:"REPORT_CONTENT_NODE_BUDGET_SECONDS" envDefault:"3600"`
+	ReportStreamIntervalMs     int  `env:"REPORT_STREAM_INTERVAL_MS" envDefault:"1500"`
+	ReportMaxRecordBytes       int  `env:"REPORT_MAX_RECORD_BYTES" envDefault:"196608"`
+	ReportEvidenceItemBytes    int  `env:"REPORT_EVIDENCE_ITEM_BYTES" envDefault:"4000"`
+	ReportEvidenceMaxItems     int  `env:"REPORT_EVIDENCE_MAX_ITEMS" envDefault:"40"`
+	ReportEvidenceMaxBytes     int  `env:"REPORT_EVIDENCE_MAX_BYTES" envDefault:"48000"`
+	ReportMaxConcurrentPerFlow int  `env:"REPORT_MAX_CONCURRENT_PER_FLOW" envDefault:"3"`
 
 	// === LLM Provider: Custom/Self-Hosted ===
 	LLMServerURL               string `env:"LLM_SERVER_URL"`
@@ -330,9 +373,59 @@ type Config struct {
 	ExecutionMonitorSameToolLimit  int  `env:"EXECUTION_MONITOR_SAME_TOOL_LIMIT" envDefault:"5"`
 	ExecutionMonitorTotalToolLimit int  `env:"EXECUTION_MONITOR_TOTAL_TOOL_LIMIT" envDefault:"10"`
 
+	// Progress watchdog: detects a chain that is busy locally without advancing
+	// the engagement. It only nudges, then asks the adviser; it never stops a
+	// chain by itself. Disabled by default.
+	ProgressWatchdogEnabled  bool `env:"PROGRESS_WATCHDOG_ENABLED" envDefault:"false"`
+	ProgressStallCalls       int  `env:"PROGRESS_STALL_CALLS" envDefault:"40"`
+	ProgressLocalRepeatLimit int  `env:"PROGRESS_LOCAL_REPEAT_LIMIT" envDefault:"12"`
+	ProgressBudgetFactor     int  `env:"PROGRESS_BUDGET_FACTOR" envDefault:"3"`
+	ProgressAdviserEnabled   bool `env:"PROGRESS_WATCHDOG_ADVISER" envDefault:"true"`
+
 	// === Agent Tool Execution Limits ===
 	MaxGeneralAgentToolCalls int `env:"MAX_GENERAL_AGENT_TOOL_CALLS" envDefault:"100"`
 	MaxLimitedAgentToolCalls int `env:"MAX_LIMITED_AGENT_TOOL_CALLS" envDefault:"20"`
+
+	// === Meta Tool Budget ===
+	// Meta tools do not act on the target. They consume the same call budget and
+	// can loop (vécu flow 242 : 38 % du budget en advice/enricher/memory/graphiti).
+	// Two levels: a per-flow aggregate keeps meta work under a third of a short
+	// run, and a per-tool cap keeps one runaway tool in check inside that
+	// aggregate. A limit <= 0 disables the cap at that level.
+	MetaBudgetEnabled bool `env:"META_BUDGET_ENABLED" envDefault:"true"`
+	// MetaFlowLimit caps the sum of advice, search_in_memory, graphiti_search,
+	// search_guide, store_guide and search_engagements calls for the whole flow.
+	// 24 keeps a 120-call run around 20 % of meta calls; the per-tool defaults
+	// alone allow 36, which measured 28 % on the flow 247 control run.
+	MetaFlowLimit     int `env:"META_FLOW_LIMIT" envDefault:"24"`
+	MetaAdviceLimit   int `env:"META_ADVICE_LIMIT" envDefault:"10"`
+	MetaMemoryLimit   int `env:"META_MEMORY_LIMIT" envDefault:"10"`
+	MetaGraphitiLimit int `env:"META_GRAPHITI_LIMIT" envDefault:"8"`
+	MetaGuideLimit    int `env:"META_GUIDE_LIMIT" envDefault:"8"`
+
+	// === Agent Closure Enforcement ===
+	// The harness must not obey a closure signal blindly: an adviser close verdict
+	// can be premature, and cutting a subtask that is still making progress (a long
+	// exploitation, a slow web chain, a code audit) hurts more than it helps. So a
+	// close verdict is only a SIGNAL, verified in two stages before the harness
+	// forces the graceful shutdown:
+	//   1. deterministic: is the subtask idle on new evidence (no new tool-output
+	//      fingerprint for CloseVerifyMinIdleCalls calls)? A subtask that keeps
+	//      producing new output is still progressing, so the close is rejected and
+	//      the chain continues.
+	//   2. adversarial: an independent completion critic (the adviser agent with a
+	//      challenge prompt) confirms the objective is genuinely met.
+	// Disabled by CLOSURE_ENFORCEMENT_ENABLED=false. There is NO tool-call cap: a
+	// long subtask is not a blocked subtask.
+	ClosureEnforcementEnabled      bool `env:"CLOSURE_ENFORCEMENT_ENABLED" envDefault:"true"`
+	AdviserCloseVerdictsBeforeStop int  `env:"ADVISER_CLOSE_VERDICTS_BEFORE_STOP" envDefault:"2"`
+	CloseVerifyMinIdleCalls        int  `env:"CLOSE_VERIFY_MIN_IDLE_CALLS" envDefault:"3"`
+	CloseVerifyCritic              bool `env:"CLOSE_VERIFY_CRITIC" envDefault:"true"`
+
+	// AdviserAbortVerdictsBeforeStop: two consecutive ABORT verdicts from the
+	// progress watchdog adviser force a graceful shutdown of the chain (blocked
+	// result) without the completion critic, because the task is impossible.
+	AdviserAbortVerdictsBeforeStop int `env:"ADVISER_ABORT_VERDICTS_BEFORE_STOP" envDefault:"2"`
 
 	// === Agent Planning Phase Configuration ===
 	AgentPlanningStepEnabled bool `env:"AGENT_PLANNING_STEP_ENABLED" envDefault:"false"`
@@ -354,6 +447,19 @@ type Config struct {
 	CLMBestOfNInterval int    `env:"CLM_BEST_OF_N_INTERVAL" envDefault:"0"`
 	CLMTimeoutSec      int    `env:"CLM_TIMEOUT_SEC" envDefault:"5"`
 	CLMAgents          string `env:"CLM_BEST_OF_N_AGENTS" envDefault:"pentester"`
+
+	// === Flow Shell (interactive terminal into the flow container) ===
+	// FlowShellEnabled exposes the Shell tab: an interactive, user-driven shell
+	// inside a running flow's primary container. FlowShellMaxTerminals caps how
+	// many live shells one flow may hold at once.
+	FlowShellEnabled      bool `env:"FLOW_SHELL_ENABLED" envDefault:"true"`
+	FlowShellMaxTerminals int  `env:"FLOW_SHELL_MAX_TERMINALS" envDefault:"5"`
+
+	// === Exploit-chain Library Configuration (fork extended-version, plan § 8) ===
+	// FlowChainsDir is an optional directory on disk whose *.yaml chains are merged
+	// with the embedded library at load time. Empty (the default) uses the embedded
+	// core only, so an operator can add chains without versioning them.
+	FlowChainsDir string `env:"FLOW_CHAINS_DIR" envDefault:""`
 
 	// === Database Configuration ===
 	DatabaseURL string `env:"DATABASE_URL" envDefault:"postgres://pentagiuser:pentagipass@pgvector:5432/pentagidb?sslmode=disable"`
