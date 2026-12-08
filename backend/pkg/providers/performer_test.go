@@ -682,7 +682,7 @@ func TestPerformer_ExecToolCall_AnswersARepeatWithWhatTheToolSaidUntilItAborts(t
 	call := func() (string, error) {
 		return fp.execToolCall(
 			context.Background(), pconfig.OptionsTypePentester, 1, 0, result,
-			&executionMonitor{}, detector, &failureDetector{}, executor, nil, nil, nil,
+			&executionMonitor{}, detector, &failureDetector{}, &closureDetector{}, nil, executor, nil, nil, nil,
 		)
 	}
 
@@ -739,13 +739,30 @@ func TestPerformer_ExecToolCall_ReturnsAnErrorNoCorrectionCanFixAtOnce(t *testin
 
 			_, err := fp.execToolCall(
 				context.Background(), pconfig.OptionsTypePentester, 1, 0, performerToolCallResult(),
-				&executionMonitor{}, &repeatingDetector{}, &failureDetector{}, executor, nil, nil, nil,
+				&executionMonitor{}, &repeatingDetector{}, &failureDetector{}, &closureDetector{}, nil, executor, nil, nil, nil,
 			)
 
 			assert.ErrorIs(t, err, tt.err)
 			assert.Equal(t, 1, executor.calls, "the call must not be tried again")
 		})
 	}
+}
+
+func TestPerformer_ExecToolCall_FeedsRecoverableErrorsBack(t *testing.T) {
+	fp := newFlowProvider()
+	fp.Provider = mock.NewProvider(provider.ProviderOpenAI, "openai", "gpt-5.6-sol")
+
+	toolErr := fmt.Errorf("bad enum value %q: %w", "nope", tools.ErrRecoverable)
+	executor := &performerExecutor{err: toolErr}
+
+	answer, err := fp.execToolCall(
+		context.Background(), pconfig.OptionsTypePentester, 1, 0, performerToolCallResult(),
+		&executionMonitor{}, &repeatingDetector{}, &failureDetector{}, &closureDetector{}, nil, executor, nil, nil, nil,
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, executor.calls, "a recoverable error must not be retried through the JSON corrector")
+	assert.Contains(t, answer, "bad enum value")
 }
 
 // usageCapturingQuerier creates chains and records usage writes; any other Querier method panics.
