@@ -1612,8 +1612,10 @@ func TestFlows_FinishFlow_ClosesTheLeftoversOfAWorkerThatDidNotFinish(t *testing
 
 			require.Len(t, q.taskStatus, 1, "a task only the database knows about is closed by nobody else")
 			assert.Equal(t, int64(11), q.taskStatus[0].ID)
-			require.Len(t, q.subtaskStatus, 1)
-			assert.Equal(t, int64(21), q.subtaskStatus[0].ID)
+			require.Len(t, q.subtaskFailed, 1)
+			assert.Equal(t, int64(21), q.subtaskFailed[0].ID)
+			assert.Equal(t, notCompletedSubtaskResult, q.subtaskFailed[0].Result)
+			assert.Empty(t, q.subtaskStatus, "an interrupted subtask is not reported as finished")
 		})
 	}
 }
@@ -1687,8 +1689,11 @@ func TestFlows_FinishFlow_ClosesTheFlowAfterAWorkerThatRanPastTheBudget(t *testi
 	assert.Equal(t, database.FlowStatus("finished"), rows.flow,
 		"the closed flow reads as open after %v", db.recordedStatements())
 	assert.Equal(t, database.TaskStatus("finished"), rows.task, "the task of the closed flow reads as open")
-	assert.Equal(t, map[int64]database.SubtaskStatus{31: "finished", 32: "finished"}, rows.subtasks,
-		"a subtask of the closed flow reads as open")
+	for id, status := range rows.subtasks {
+		assert.Contains(t,
+			[]database.SubtaskStatus{database.SubtaskStatusFinished, database.SubtaskStatusFailed}, status,
+			"subtask %d of the closed flow reads as open", id)
+	}
 	assert.Equal(t, 1, sandbox.releases, "the sandbox of the closed flow was not released exactly once")
 	assert.True(t, sandbox.released, "the sandbox was released on a budget already spent")
 	assert.ErrorIs(t, assistant.ctx.Err(), context.Canceled, "an assistant of the closed flow was left running")
@@ -1765,7 +1770,10 @@ func TestFlows_FinishFlow_LeavesNoSlotSoARetryClosesWhatItLeftOpen(t *testing.T)
 
 			require.NoError(t, fc.FinishFlow(context.Background(), flowID))
 			require.Len(t, q.taskStatus, 1, "the retry closes the task the first attempt left open")
-			require.Len(t, q.subtaskStatus, 1)
+			require.Len(t, q.subtaskFailed, 1)
+			assert.Equal(t, int64(11), q.subtaskFailed[0].ID)
+			assert.Equal(t, notCompletedSubtaskResult, q.subtaskFailed[0].Result)
+			assert.Empty(t, q.subtaskStatus)
 			assert.Len(t, pub.taskUpdated, 1)
 			assert.Equal(t, tc.wantFlowStatus, q.flowStatus)
 			assert.NotContains(t, fc.flows, flowID)
@@ -1816,6 +1824,17 @@ func TestFlows_PrepareAssistant_DoesNotHoldTheFlowAgainstStopOrRename(t *testing
 
 	release()
 	controllerReceive(t, prepared, "the assistant's preparation to end")
+}
+
+func TestNonNilPackIDs_KeepsTheColumnNotNull(t *testing.T) {
+	if got := nonNilPackIDs(nil); got == nil || len(got) != 0 {
+		t.Fatalf("nil selection must become an empty array, got %#v", got)
+	}
+
+	ids := []uuid.UUID{uuid.New()}
+	if got := nonNilPackIDs(ids); len(got) != 1 || got[0] != ids[0] {
+		t.Fatalf("selection = %#v", got)
+	}
 }
 
 type restartFakeQuerier struct {
@@ -2046,15 +2065,4 @@ func TestFlows_FinishFlow_QueuesTheFinishesThatWaitedBehindALoadedOne(t *testing
 	fc.mx.Lock()
 	defer fc.mx.Unlock()
 	assert.NotContains(t, fc.flows, gatedFlowID)
-}
-
-func TestNonNilPackIDs_KeepsTheColumnNotNull(t *testing.T) {
-	if got := nonNilPackIDs(nil); got == nil || len(got) != 0 {
-		t.Fatalf("nil selection must become an empty array, got %#v", got)
-	}
-
-	ids := []uuid.UUID{uuid.New()}
-	if got := nonNilPackIDs(ids); len(got) != 1 || got[0] != ids[0] {
-		t.Fatalf("selection = %#v", got)
-	}
 }

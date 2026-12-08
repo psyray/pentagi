@@ -334,14 +334,27 @@ func (tw *taskWorker) PutInput(ctx context.Context, input string) error {
 		return fmt.Errorf("task is not waiting")
 	}
 
+	hasPending := false
 	for _, st := range tw.stc.ListSubtasks(ctx) {
-		if !st.IsCompleted() && st.IsWaiting() {
-			if err := st.PutInput(ctx, input); err != nil {
-				return fmt.Errorf("failed to put input to subtask %d: %w", st.GetSubtaskID(), err)
-			}
-
-			return nil
+		if st.IsCompleted() {
+			continue
 		}
+		hasPending = true
+		if !st.IsWaiting() {
+			continue
+		}
+		if err := st.PutInput(ctx, input); err != nil {
+			return fmt.Errorf("failed to put input to subtask %d: %w", st.GetSubtaskID(), err)
+		}
+		return nil
+	}
+
+	// The plan is exhausted: no subtask is left to receive the message. The
+	// note is still recorded, as upstream does, but warn that nothing will run
+	// it (flow 130 lost an instruction this way).
+	if !hasPending {
+		logrus.WithContext(ctx).WithField("task_id", tw.GetTaskID()).
+			Warn("task input recorded after the plan was exhausted; no subtask is left to run it")
 	}
 
 	// The run stopped between two subtasks, so no agent is asking: the message
@@ -356,28 +369,6 @@ func (tw *taskWorker) PutInput(ctx context.Context, input string) error {
 	defer tw.mx.Unlock()
 
 	tw.notes = append(tw.notes, input)
-
-	return nil
-}
-
-func (tw *taskWorker) deliverNotes(ctx context.Context, st SubtaskWorker) error {
-	tw.mx.RLock()
-	notes := tw.notes
-	tw.mx.RUnlock()
-
-	if len(notes) == 0 {
-		return nil
-	}
-
-	err := tw.taskCtx.Provider.PutInputToAgentChain(ctx, st.GetMsgChainID(), strings.Join(notes, "\n\n"))
-	if err != nil {
-		return fmt.Errorf("failed to put input to subtask %d: %w", st.GetSubtaskID(), err)
-	}
-
-	tw.mx.Lock()
-	defer tw.mx.Unlock()
-
-	tw.notes = nil
 
 	return nil
 }
@@ -414,6 +405,28 @@ func (tw *taskWorker) Steer(ctx context.Context, input string) error {
 		return fmt.Errorf("steer queue for task %d is full", tw.GetTaskID())
 	}
 	tw.pendSteer = append(tw.pendSteer, input)
+
+	return nil
+}
+
+func (tw *taskWorker) deliverNotes(ctx context.Context, st SubtaskWorker) error {
+	tw.mx.RLock()
+	notes := tw.notes
+	tw.mx.RUnlock()
+
+	if len(notes) == 0 {
+		return nil
+	}
+
+	err := tw.taskCtx.Provider.PutInputToAgentChain(ctx, st.GetMsgChainID(), strings.Join(notes, "\n\n"))
+	if err != nil {
+		return fmt.Errorf("failed to put input to subtask %d: %w", st.GetSubtaskID(), err)
+	}
+
+	tw.mx.Lock()
+	defer tw.mx.Unlock()
+
+	tw.notes = nil
 
 	return nil
 }
