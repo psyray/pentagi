@@ -18,6 +18,7 @@ import (
 	"pentagi/pkg/providers/provider"
 	"pentagi/pkg/tools"
 
+	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
 )
 
@@ -37,6 +38,8 @@ type FlowController interface {
 		prvtype provider.ProviderType,
 		functions *tools.Functions,
 		resources []database.UserResource,
+		skillPackIDs []uuid.UUID,
+		skillsEnabled bool,
 	) (int64, error)
 	CreateAssistant(
 		ctx context.Context,
@@ -331,6 +334,8 @@ func (fc *flowController) CreateFlow(
 	prvtype provider.ProviderType,
 	functions *tools.Functions,
 	resources []database.UserResource,
+	skillPackIDs []uuid.UUID,
+	skillsEnabled bool,
 ) (int64, error) {
 	fwc := newFlowWorkerCtx{
 		userID:        userID,
@@ -339,6 +344,8 @@ func (fc *flowController) CreateFlow(
 		prvtype:       prvtype,
 		functions:     functions,
 		resources:     resources,
+		skillPackIDs:  skillPackIDs,
+		skillsEnabled: skillsEnabled,
 		flowWorkerCtx: fc.flowWorkerCtx(),
 	}
 
@@ -488,12 +495,15 @@ func (fc *flowController) CreateAssistant(
 	resources []database.UserResource,
 ) (int64, error) {
 	fwc := newFlowWorkerCtx{
-		userID:        userID,
-		input:         input,
-		dryRun:        true,
-		prvname:       prvname,
-		prvtype:       prvtype,
-		functions:     functions,
+		userID:    userID,
+		input:     input,
+		dryRun:    true,
+		prvname:   prvname,
+		prvtype:   prvtype,
+		functions: functions,
+		// Un assistant qui cree son propre flow garde le defaut de l'instance :
+		// les skills ne sont desactives que par un flow explicitement en mode A/B.
+		skillsEnabled: true,
 		flowWorkerCtx: fc.flowWorkerCtx(),
 	}
 

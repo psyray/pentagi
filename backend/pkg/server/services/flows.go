@@ -19,6 +19,7 @@ import (
 	"pentagi/pkg/server/models"
 	"pentagi/pkg/server/rdb"
 	"pentagi/pkg/server/response"
+	"pentagi/pkg/skills"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jinzhu/gorm"
@@ -28,6 +29,15 @@ import (
 type flows struct {
 	Flows []models.Flow `json:"flows"`
 	Total uint64        `json:"total"`
+}
+
+// skillsEnabled resolves the per-flow skills switch, defaulting to enabled when
+// the client does not send it.
+func skillsEnabled(v *bool) bool {
+	if v == nil {
+		return true
+	}
+	return *v
 }
 
 type flowsGrouped struct {
@@ -371,7 +381,14 @@ func (s *FlowService) CreateFlow(c *gin.Context) {
 		return
 	}
 
-	flowID, err := s.fc.CreateFlow(c, int64(uid), createFlow.Input, prvname, prvtype, createFlow.Functions, dbResources)
+	skillPacks, err := skills.ParsePackIDs(createFlow.SkillPackIDs)
+	if err != nil {
+		logger.FromContext(c).WithError(err).Errorf("error validating skill pack ids")
+		response.Error(c, response.ErrFlowsInvalidRequest, err)
+		return
+	}
+
+	flowID, err := s.fc.CreateFlow(c, int64(uid), createFlow.Input, prvname, prvtype, createFlow.Functions, dbResources, skillPacks, skillsEnabled(createFlow.SkillsEnabled))
 	if err != nil {
 		logger.FromContext(c).WithError(err).Errorf("error creating flow")
 		response.Error(c, response.ErrInternal, err)

@@ -25,6 +25,7 @@ import (
 	"pentagi/pkg/graphiti"
 	"pentagi/pkg/providers/embeddings"
 	"pentagi/pkg/schema"
+	"pentagi/pkg/skills"
 
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/client"
@@ -181,6 +182,10 @@ type flowToolsExecutor struct {
 	cfg            *config.Config
 	embedder       embeddings.Embedder
 	store          *pgvector.Store
+	skillStoreRaw  *skills.Store
+	skillStore     SkillStore
+	skillPacks     []string
+	skillsDisabled bool
 	graphitiClient *graphiti.Client
 	image          string
 	docker         docker.DockerClient
@@ -191,6 +196,12 @@ type flowToolsExecutor struct {
 
 	definitions map[string]llms.FunctionDefinition
 	handlers    map[string]ExecutorHandler
+	metaBudget  *metaBudget
+
+	// The detector and the surfacer are flow scoped: the "already surfaced"
+	// set must not leak between flows.
+	surfacerOnce  sync.Once
+	skillSurfacer skillSurfacing
 }
 
 type ContextToolsExecutor interface {
@@ -338,6 +349,17 @@ type FlowToolsExecutor interface {
 	SetToolCallLogProvider(tclp ToolCallLogProvider)
 	SetKnowledgeProvider(knp KnowledgeProvider)
 	SetGraphitiClient(client *graphiti.Client)
+	// SetSkillPacks restricts the flow to these skill packs. Called once, from
+	// the flow's stored selection; an empty slice leaves the catalogue whole.
+	SetSkillPacks(packIDs []string)
+	// SkillPacks returns that selection, so the prompt builder can restrict the
+	// catalogue built outside this executor.
+	SkillPacks() []string
+	// SetSkillsEnabled is the per-flow switch of the A/B benchmark: false removes
+	// the catalogue, the skill tools and the legacy skill suggestions.
+	SetSkillsEnabled(enabled bool)
+	// SkillsEnabled reports that switch to the prompt builder.
+	SkillsEnabled() bool
 
 	Prepare(ctx context.Context) error
 	Release(ctx context.Context) error
@@ -397,6 +419,7 @@ func NewFlowToolsExecutor(
 		cfg:         cfg,
 		flowID:      flowID,
 		userID:      userID,
+		metaBudget:  newMetaBudget(cfg),
 		definitions: make(map[string]llms.FunctionDefinition),
 		handlers:    make(map[string]ExecutorHandler),
 	}, nil
@@ -438,6 +461,113 @@ func (fte *flowToolsExecutor) SetEmbedder(embedder embeddings.Embedder) {
 		return
 	}
 	fte.store = &store
+
+	if fte.cfg.PgxPool != nil {
+		fte.skillStoreRaw = skills.NewStore(fte.cfg.PgxPool, embedder, fte.cfg.EmbeddingMaxTextBytes)
+		fte.skillStore = fte.scopedSkillStore()
+	}
+}
+
+// SetSkillPacks restricts every skill read of the flow to these packs. It must
+// be called after SetEmbedder: the store it wraps is built there.
+func (fte *flowToolsExecutor) SetSkillPacks(packIDs []string) {
+	fte.skillPacks = packIDs
+	fte.skillStore = fte.scopedSkillStore()
+}
+
+func (fte *flowToolsExecutor) SkillPacks() []string {
+	return fte.skillPacks
+}
+
+func (fte *flowToolsExecutor) SetSkillsEnabled(enabled bool) {
+	fte.skillsDisabled = !enabled
+}
+
+func (fte *flowToolsExecutor) SkillsEnabled() bool {
+	return !fte.skillsDisabled
+}
+
+// activeSkillStore is the store the tools and the legacy aliases may read. A
+// disabled flow gets nil, which removes the skill tools, the surfacer and the
+// <relevant_skills> suggestions from the legacy knowledge tools.
+func (fte *flowToolsExecutor) activeSkillStore() SkillStore {
+	if fte.skillsDisabled {
+		return nil
+	}
+	return fte.skillStore
+}
+
+// scopedSkillStore wraps the flow store in the pack selection, or returns it
+// untouched when the flow selects no pack.
+func (fte *flowToolsExecutor) scopedSkillStore() SkillStore {
+	if fte.skillStoreRaw == nil {
+		return nil
+	}
+	if len(fte.skillPacks) == 0 {
+		return fte.skillStoreRaw
+	}
+	return fte.skillStoreRaw.Scope(fte.skillPacks)
+}
+
+func (fte *flowToolsExecutor) skillTool(taskID, subtaskID *int64) Tool {
+	store := fte.activeSkillStore()
+	if store == nil {
+		return nil
+	}
+
+	materializer := newSkillMaterializer(
+		fte.cfg.DataDir,
+		fte.flowID,
+		PrimaryTerminalName(fte.cfg.TenantPrefix(), fte.flowID),
+		fte.docker,
+	)
+
+	return NewSkillTool(
+		fte.userID, fte.flowID, taskID, subtaskID, store, fte.vslp, fte.replacer,
+		WithSkillMaterializer(materializer),
+	)
+}
+
+// skillSurface builds the flow scoped surfacer once. It is nil when the skills
+// store or the detector configuration is unavailable, which disables the hint.
+func (fte *flowToolsExecutor) skillSurface() skillSurfacing {
+	store := fte.activeSkillStore()
+	if store == nil {
+		return nil
+	}
+
+	fte.surfacerOnce.Do(func() {
+		detector, err := skills.LoadDetector(fte.cfg.SkillDetectorsPath)
+		if err != nil {
+			logrus.WithError(err).Warn("skill detectors disabled: the rules could not be loaded")
+			return
+		}
+
+		fte.skillSurfacer = newSkillSurfacer(fte.userID, store, detector)
+	})
+
+	return fte.skillSurfacer
+}
+
+func (fte *flowToolsExecutor) appendSkillTools(ce *customExecutor, taskID, subtaskID *int64) {
+	tool := fte.skillTool(taskID, subtaskID)
+	if tool == nil || !tool.IsAvailable() {
+		return
+	}
+	ce.definitions = append(ce.definitions,
+		registryDefinitions[ListSkillsToolName],
+		registryDefinitions[SearchSkillsToolName],
+		registryDefinitions[ReadSkillToolName],
+		registryDefinitions[MaterializeSkillToolName],
+		registryDefinitions[SearchEngagementsToolName],
+	)
+	ce.handlers[ListSkillsToolName] = tool.Handle
+	ce.handlers[SearchSkillsToolName] = tool.Handle
+	ce.handlers[ReadSkillToolName] = tool.Handle
+	ce.handlers[MaterializeSkillToolName] = tool.Handle
+	ce.handlers[SearchEngagementsToolName] = tool.Handle
+
+	ce.surfacer = fte.skillSurface()
 }
 
 func (fte *flowToolsExecutor) SetFunctions(functions *Functions) {
@@ -599,6 +729,16 @@ func (fte *flowToolsExecutor) collectSyncEntries() ([]fileSyncEntry, error) {
 		entries = append(entries, resourcesEntries...)
 	}
 
+	skillsDir, err := fte.cachedSkillsDir()
+	if err != nil {
+		return nil, err
+	}
+	if skillEntries, err := collectFileSyncEntries(skillsDir, flowfiles.SkillsDirName); err != nil {
+		return nil, fmt.Errorf("failed to collect materialized skills: %w", err)
+	} else {
+		entries = append(entries, skillEntries...)
+	}
+
 	return entries, nil
 }
 
@@ -751,6 +891,15 @@ func (fte *flowToolsExecutor) cachedResourcesDir() (string, error) {
 	return flowfiles.FlowResourcesDir(dataDir, uint64(fte.flowID)), nil
 }
 
+func (fte *flowToolsExecutor) cachedSkillsDir() (string, error) {
+	dataDir, err := filepath.Abs(fte.cfg.DataDir)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve data directory: %w", err)
+	}
+
+	return flowfiles.FlowSkillsDir(dataDir, uint64(fte.flowID)), nil
+}
+
 func (fte *flowToolsExecutor) Release(ctx context.Context) error {
 	if fte.store != nil {
 		// Do NOT close the store when it is backed by the shared pgxpool — the pool
@@ -802,6 +951,7 @@ func (fte *flowToolsExecutor) GetCustomExecutor(cfg CustomExecutorConfig) (Conte
 	return &customExecutor{
 		userID:      fte.userID,
 		flowID:      fte.flowID,
+		metaBudget:  fte.metaBudget,
 		taskID:      cfg.TaskID,
 		subtaskID:   cfg.SubtaskID,
 		mlp:         fte.mlp,
@@ -914,6 +1064,8 @@ func (fte *flowToolsExecutor) GetAssistantExecutor(cfg AssistantExecutorConfig) 
 			fte.cfg.EmbeddingMaxTextBytes,
 			fte.vslp,
 			fte.knp,
+			WithSharedKnowledgeSearch(fte.cfg.KnowledgeSharedSearch),
+			WithSkillSearcher(fte.activeSkillStore()),
 		)
 		if guide.IsAvailable() {
 			definitions = append(definitions, registryDefinitions[SearchGuideToolName])
@@ -929,6 +1081,8 @@ func (fte *flowToolsExecutor) GetAssistantExecutor(cfg AssistantExecutorConfig) 
 			fte.cfg.EmbeddingMaxTextBytes,
 			fte.vslp,
 			fte.knp,
+			WithSharedKnowledgeSearch(fte.cfg.KnowledgeSharedSearch),
+			WithSkillSearcher(fte.activeSkillStore()),
 		)
 		if search.IsAvailable() {
 			definitions = append(definitions, registryDefinitions[SearchAnswerToolName])
@@ -944,6 +1098,8 @@ func (fte *flowToolsExecutor) GetAssistantExecutor(cfg AssistantExecutorConfig) 
 			fte.cfg.EmbeddingMaxTextBytes,
 			fte.vslp,
 			fte.knp,
+			WithSharedKnowledgeSearch(fte.cfg.KnowledgeSharedSearch),
+			WithSkillSearcher(fte.activeSkillStore()),
 		)
 		if code.IsAvailable() {
 			definitions = append(definitions, registryDefinitions[SearchCodeToolName])
@@ -988,6 +1144,7 @@ func (fte *flowToolsExecutor) GetAssistantExecutor(cfg AssistantExecutorConfig) 
 	ce := &customExecutor{
 		userID:      fte.userID,
 		flowID:      fte.flowID,
+		metaBudget:  fte.metaBudget,
 		mlp:         fte.mlp,
 		tclp:        fte.tclp,
 		replacer:    fte.replacer,
@@ -999,6 +1156,8 @@ func (fte *flowToolsExecutor) GetAssistantExecutor(cfg AssistantExecutorConfig) 
 		barriers:    map[string]struct{}{},
 		summarizer:  cfg.Summarizer,
 	}
+
+	fte.appendSkillTools(ce, nil, nil)
 
 	return ce, nil
 }
@@ -1033,16 +1192,17 @@ func (fte *flowToolsExecutor) GetPrimaryExecutor(cfg PrimaryExecutorConfig) (Con
 	}
 
 	ce := &customExecutor{
-		userID:    fte.userID,
-		flowID:    fte.flowID,
-		taskID:    &cfg.TaskID,
-		subtaskID: &cfg.SubtaskID,
-		mlp:       fte.mlp,
-		tclp:      fte.tclp,
-		replacer:  fte.replacer,
-		vslp:      fte.vslp,
-		db:        fte.db,
-		store:     fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     &cfg.TaskID,
+		subtaskID:  &cfg.SubtaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[FinalyToolName],
 			registryDefinitions[AdviceToolName],
@@ -1072,6 +1232,8 @@ func (fte *flowToolsExecutor) GetPrimaryExecutor(cfg PrimaryExecutorConfig) (Con
 		ce.handlers[AskUserToolName] = cfg.Barrier
 		ce.barriers[AskUserToolName] = struct{}{}
 	}
+
+	fte.appendSkillTools(ce, &cfg.TaskID, &cfg.SubtaskID)
 
 	return ce, nil
 }
@@ -1111,16 +1273,17 @@ func (fte *flowToolsExecutor) GetInstallerExecutor(cfg InstallerExecutorConfig) 
 	)
 
 	ce := &customExecutor{
-		userID:    fte.userID,
-		flowID:    fte.flowID,
-		taskID:    cfg.TaskID,
-		subtaskID: cfg.SubtaskID,
-		mlp:       fte.mlp,
-		tclp:      fte.tclp,
-		replacer:  fte.replacer,
-		vslp:      fte.vslp,
-		db:        fte.db,
-		store:     fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     cfg.TaskID,
+		subtaskID:  cfg.SubtaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[MaintenanceResultToolName],
 			registryDefinitions[AdviceToolName],
@@ -1169,6 +1332,8 @@ func (fte *flowToolsExecutor) GetInstallerExecutor(cfg InstallerExecutorConfig) 
 		fte.cfg.EmbeddingMaxTextBytes,
 		fte.vslp,
 		fte.knp,
+		WithSharedKnowledgeSearch(fte.cfg.KnowledgeSharedSearch),
+		WithSkillSearcher(fte.activeSkillStore()),
 	)
 	if guide.IsAvailable() {
 		ce.definitions = append(ce.definitions, registryDefinitions[StoreGuideToolName])
@@ -1176,6 +1341,8 @@ func (fte *flowToolsExecutor) GetInstallerExecutor(cfg InstallerExecutorConfig) 
 		ce.handlers[StoreGuideToolName] = guide.Handle
 		ce.handlers[SearchGuideToolName] = guide.Handle
 	}
+
+	fte.appendSkillTools(ce, cfg.TaskID, cfg.SubtaskID)
 
 	return ce, nil
 }
@@ -1219,16 +1386,17 @@ func (fte *flowToolsExecutor) GetCoderExecutor(cfg CoderExecutorConfig) (Context
 	)
 
 	ce := &customExecutor{
-		userID:    fte.userID,
-		flowID:    fte.flowID,
-		taskID:    cfg.TaskID,
-		subtaskID: cfg.SubtaskID,
-		mlp:       fte.mlp,
-		tclp:      fte.tclp,
-		replacer:  fte.replacer,
-		vslp:      fte.vslp,
-		db:        fte.db,
-		store:     fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     cfg.TaskID,
+		subtaskID:  cfg.SubtaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[CodeResultToolName],
 			registryDefinitions[AdviceToolName],
@@ -1279,6 +1447,8 @@ func (fte *flowToolsExecutor) GetCoderExecutor(cfg CoderExecutorConfig) (Context
 		fte.cfg.EmbeddingMaxTextBytes,
 		fte.vslp,
 		fte.knp,
+		WithSharedKnowledgeSearch(fte.cfg.KnowledgeSharedSearch),
+		WithSkillSearcher(fte.activeSkillStore()),
 	)
 	if code.IsAvailable() {
 		ce.definitions = append(ce.definitions, registryDefinitions[SearchCodeToolName])
@@ -1298,6 +1468,8 @@ func (fte *flowToolsExecutor) GetCoderExecutor(cfg CoderExecutorConfig) (Context
 		ce.definitions = append(ce.definitions, registryDefinitions[GraphitiSearchToolName])
 		ce.handlers[GraphitiSearchToolName] = graphitiSearch.Handle
 	}
+
+	fte.appendSkillTools(ce, cfg.TaskID, cfg.SubtaskID)
 
 	return ce, nil
 }
@@ -1345,16 +1517,17 @@ func (fte *flowToolsExecutor) GetPentesterExecutor(cfg PentesterExecutorConfig) 
 	)
 
 	ce := &customExecutor{
-		userID:    fte.userID,
-		flowID:    fte.flowID,
-		taskID:    cfg.TaskID,
-		subtaskID: cfg.SubtaskID,
-		mlp:       fte.mlp,
-		tclp:      fte.tclp,
-		replacer:  fte.replacer,
-		vslp:      fte.vslp,
-		db:        fte.db,
-		store:     fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     cfg.TaskID,
+		subtaskID:  cfg.SubtaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[HackResultToolName],
 			registryDefinitions[AdviceToolName],
@@ -1407,6 +1580,8 @@ func (fte *flowToolsExecutor) GetPentesterExecutor(cfg PentesterExecutorConfig) 
 		fte.cfg.EmbeddingMaxTextBytes,
 		fte.vslp,
 		fte.knp,
+		WithSharedKnowledgeSearch(fte.cfg.KnowledgeSharedSearch),
+		WithSkillSearcher(fte.activeSkillStore()),
 	)
 	if guide.IsAvailable() {
 		ce.definitions = append(ce.definitions, registryDefinitions[StoreGuideToolName])
@@ -1439,6 +1614,8 @@ func (fte *flowToolsExecutor) GetPentesterExecutor(cfg PentesterExecutorConfig) 
 		ce.handlers[SearchExploitChainToolName] = exploitChainTool.Handle
 	}
 
+	fte.appendSkillTools(ce, cfg.TaskID, cfg.SubtaskID)
+
 	return ce, nil
 }
 
@@ -1452,16 +1629,17 @@ func (fte *flowToolsExecutor) GetSearcherExecutor(cfg SearcherExecutorConfig) (C
 	}
 
 	ce := &customExecutor{
-		userID:    fte.userID,
-		flowID:    fte.flowID,
-		taskID:    cfg.TaskID,
-		subtaskID: cfg.SubtaskID,
-		mlp:       fte.mlp,
-		tclp:      fte.tclp,
-		replacer:  fte.replacer,
-		vslp:      fte.vslp,
-		db:        fte.db,
-		store:     fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     cfg.TaskID,
+		subtaskID:  cfg.SubtaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[SearchResultToolName],
 			registryDefinitions[MemoristToolName],
@@ -1508,6 +1686,8 @@ func (fte *flowToolsExecutor) GetSearcherExecutor(cfg SearcherExecutorConfig) (C
 		fte.cfg.EmbeddingMaxTextBytes,
 		fte.vslp,
 		fte.knp,
+		WithSharedKnowledgeSearch(fte.cfg.KnowledgeSharedSearch),
+		WithSkillSearcher(fte.activeSkillStore()),
 	)
 	if search.IsAvailable() {
 		ce.definitions = append(ce.definitions, registryDefinitions[SearchAnswerToolName])
@@ -1515,6 +1695,8 @@ func (fte *flowToolsExecutor) GetSearcherExecutor(cfg SearcherExecutorConfig) (C
 		ce.handlers[SearchAnswerToolName] = search.Handle
 		ce.handlers[StoreAnswerToolName] = search.Handle
 	}
+
+	fte.appendSkillTools(ce, cfg.TaskID, cfg.SubtaskID)
 
 	return ce, nil
 }
@@ -1546,15 +1728,16 @@ func (fte *flowToolsExecutor) GetGeneratorExecutor(cfg GeneratorExecutorConfig) 
 	)
 
 	ce := &customExecutor{
-		userID:   fte.userID,
-		flowID:   fte.flowID,
-		taskID:   &cfg.TaskID,
-		mlp:      fte.mlp,
-		tclp:     fte.tclp,
-		replacer: fte.replacer,
-		vslp:     fte.vslp,
-		db:       fte.db,
-		store:    fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     &cfg.TaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[MemoristToolName],
 			registryDefinitions[SearchToolName],
@@ -1586,6 +1769,8 @@ func (fte *flowToolsExecutor) GetGeneratorExecutor(cfg GeneratorExecutorConfig) 
 		ce.handlers[BrowserToolName] = browser.Handle
 	}
 
+	fte.appendSkillTools(ce, &cfg.TaskID, nil)
+
 	return ce, nil
 }
 
@@ -1616,15 +1801,16 @@ func (fte *flowToolsExecutor) GetRefinerExecutor(cfg RefinerExecutorConfig) (Con
 	)
 
 	ce := &customExecutor{
-		userID:   fte.userID,
-		flowID:   fte.flowID,
-		taskID:   &cfg.TaskID,
-		mlp:      fte.mlp,
-		tclp:     fte.tclp,
-		replacer: fte.replacer,
-		vslp:     fte.vslp,
-		db:       fte.db,
-		store:    fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     &cfg.TaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[MemoristToolName],
 			registryDefinitions[SearchToolName],
@@ -1656,6 +1842,8 @@ func (fte *flowToolsExecutor) GetRefinerExecutor(cfg RefinerExecutorConfig) (Con
 		ce.handlers[BrowserToolName] = browser.Handle
 	}
 
+	fte.appendSkillTools(ce, &cfg.TaskID, nil)
+
 	return ce, nil
 }
 
@@ -1682,16 +1870,17 @@ func (fte *flowToolsExecutor) GetMemoristExecutor(cfg MemoristExecutorConfig) (C
 	)
 
 	ce := &customExecutor{
-		userID:    fte.userID,
-		flowID:    fte.flowID,
-		taskID:    cfg.TaskID,
-		subtaskID: cfg.SubtaskID,
-		mlp:       fte.mlp,
-		tclp:      fte.tclp,
-		replacer:  fte.replacer,
-		vslp:      fte.vslp,
-		db:        fte.db,
-		store:     fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     cfg.TaskID,
+		subtaskID:  cfg.SubtaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[MemoristResultToolName],
 			registryDefinitions[TerminalToolName],
@@ -1757,16 +1946,17 @@ func (fte *flowToolsExecutor) GetEnricherExecutor(cfg EnricherExecutorConfig) (C
 	)
 
 	ce := &customExecutor{
-		userID:    fte.userID,
-		flowID:    fte.flowID,
-		taskID:    cfg.TaskID,
-		subtaskID: cfg.SubtaskID,
-		mlp:       fte.mlp,
-		tclp:      fte.tclp,
-		replacer:  fte.replacer,
-		vslp:      fte.vslp,
-		db:        fte.db,
-		store:     fte.store,
+		userID:     fte.userID,
+		flowID:     fte.flowID,
+		metaBudget: fte.metaBudget,
+		taskID:     cfg.TaskID,
+		subtaskID:  cfg.SubtaskID,
+		mlp:        fte.mlp,
+		tclp:       fte.tclp,
+		replacer:   fte.replacer,
+		vslp:       fte.vslp,
+		db:         fte.db,
+		store:      fte.store,
 		definitions: []llms.FunctionDefinition{
 			registryDefinitions[EnricherResultToolName],
 			registryDefinitions[TerminalToolName],
@@ -1820,6 +2010,8 @@ func (fte *flowToolsExecutor) GetEnricherExecutor(cfg EnricherExecutorConfig) (C
 		ce.handlers[BrowserToolName] = browser.Handle
 	}
 
+	fte.appendSkillTools(ce, cfg.TaskID, cfg.SubtaskID)
+
 	return ce, nil
 }
 
@@ -1831,6 +2023,7 @@ func (fte *flowToolsExecutor) GetReporterExecutor(cfg ReporterExecutorConfig) (C
 	return &customExecutor{
 		userID:      fte.userID,
 		flowID:      fte.flowID,
+		metaBudget:  fte.metaBudget,
 		taskID:      cfg.TaskID,
 		subtaskID:   cfg.SubtaskID,
 		mlp:         fte.mlp,
