@@ -655,7 +655,7 @@ func TestFlows_CreateFlow_LeavesNothingBehindAStartRefusedAtOnce(t *testing.T) {
 	workersBefore := flowWorkerGoroutines()
 	fc, q, pub, dkr := newStartingController(t, nil)
 
-	_, err := fc.CreateFlow(context.Background(), 7, "scan the host", "custom", "custom", &tools.Functions{}, nil)
+	_, err := fc.CreateFlow(context.Background(), 7, "scan the host", "custom", "custom", &tools.Functions{}, nil, nil, true)
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return pub.lastFlowUpdate() == database.FlowStatusFailed },
 		5*time.Second, time.Millisecond, "the flow never read failed")
