@@ -715,7 +715,7 @@ func TestPerformer_ExecToolCall_AnswersARepeatOfARefusedCallWithTheRefusal(t *te
 	for n := 1; n <= 3; n++ {
 		answer, err := fp.execToolCall(
 			context.Background(), pconfig.OptionsTypeAssistant, 1, 0, result,
-			&executionMonitor{}, detector, executor, nil, nil, nil,
+			&executionMonitor{}, detector, nil, nil, nil, executor, nil, nil, nil,
 		)
 		require.NoError(t, err, "call %d", n)
 		assert.Contains(t, answer, "task 1 is currently running", "call %d must carry the refusal", n)
