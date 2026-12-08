@@ -50,6 +50,7 @@ type FlowWorker interface {
 	ListAssistants(ctx context.Context) []AssistantWorker
 	ListTasks(ctx context.Context) []TaskWorker
 	PutInput(ctx context.Context, input string, prv provider.Provider, resources []database.UserResource) error
+	SteerInput(ctx context.Context, input string, resources []database.UserResource) error
 	PutResources(ctx context.Context, resources []database.UserResource) error
 	Finish(ctx context.Context) error
 	Stop(ctx context.Context) error
@@ -713,7 +714,50 @@ func (fw *flowWorker) PutInput(
 		return fmt.Errorf("flow %d input processing timeout: %w: %w", fw.flowCtx.FlowID, ErrInputNotAccepted, err)
 	}
 
-	flin := flowInput{input: input, reply: newInputReply()}
+	return fw.sendInput(ctx, flowInput{input: input, reply: newInputReply()})
+}
+
+// SteerInput hands an instruction to the task that is currently working. It
+// never switches provider and never cancels the running chain: the message is
+// read by the agent at its next turn.
+func (fw *flowWorker) SteerInput(
+	ctx context.Context,
+	input string,
+	resources []database.UserResource,
+) error {
+	ctx, span := obs.Observer.NewSpan(ctx, obs.SpanKindInternal, "controller.flowWorker.SteerInput")
+	defer span.End()
+
+	if err := fw.ctx.Err(); err != nil {
+		return fmt.Errorf("flow %d stopped: %w", fw.flowCtx.FlowID, err)
+	}
+
+	if err := fw.PutResources(ctx, resources); err != nil {
+		fw.logger.WithError(err).Warn("failed to copy resources before user input")
+	}
+
+	return fw.steerRunningTask(ctx, input)
+}
+
+// steerRunningTask delivers the message straight to the task that is working.
+// It deliberately bypasses the flow input channel: that channel is consumed
+// sequentially, and the worker may be busy creating the task for minutes, so a
+// steer must not wait behind it.
+func (fw *flowWorker) steerRunningTask(ctx context.Context, input string) error {
+	for _, task := range fw.tc.ListTasks(ctx) {
+		if task.IsCompleted() {
+			continue
+		}
+
+		return task.Steer(ctx, input)
+	}
+
+	return fmt.Errorf("flow %d has no active task to steer; use interrupt mode to start new work", fw.flowCtx.FlowID)
+}
+
+// sendInput queues an already prepared input for the flow worker. Both
+// PutInput and SteerInput share the same delivery and acknowledgement logic.
+func (fw *flowWorker) sendInput(ctx context.Context, flin flowInput) error {
 	select {
 	case <-fw.ctx.Done():
 		return fmt.Errorf("flow %d stopped: %w: %w", fw.flowCtx.FlowID, ErrInputNotAccepted, fw.ctx.Err())
