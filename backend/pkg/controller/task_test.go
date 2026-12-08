@@ -220,6 +220,8 @@ func (s *resumeFakeSubtask) Run(context.Context) error {
 	return errResumedRunEnded
 }
 
+func (*resumeFakeSubtask) DrainSteers() []string { return nil }
+
 type resumeFakePlan struct {
 	SubtaskController
 
@@ -659,3 +661,4 @@ type closingSubtask struct {
 func (*closingSubtask) GetSubtaskID() int64       { return 31 }
 func (*closingSubtask) GetMsgChainID() int64      { return 41 }
 func (*closingSubtask) Run(context.Context) error { return nil }
+func (*closingSubtask) DrainSteers() []string     { return nil }
