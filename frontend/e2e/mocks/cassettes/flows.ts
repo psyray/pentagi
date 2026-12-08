@@ -7,6 +7,7 @@ import type {
     FlowFragmentFragment,
     FlowReportDocument,
     FlowStatsByFlowDocument,
+    MessageLogContentFragmentFragment,
     MessageLogFragmentFragment,
     TerminalLogFragmentFragment,
     ToolcallsStatsByFlowDocument,
@@ -70,9 +71,10 @@ export const makeFlow = (
 export const makeMessage = (
     id: string,
     flowId: string,
-    overrides: Partial<MessageLogFragmentFragment> = {},
+    overrides: Partial<MessageLogContentFragmentFragment & MessageLogFragmentFragment> = {},
 ): MessageLogFragmentFragment =>
     entity('MessageLog', {
+        agent: null,
         createdAt: T,
         flowId,
         id,
@@ -141,16 +143,30 @@ const messagesFor = (flowId: string, ids: string[]) => ids.map((id) => makeMessa
 export const flowQueryData = (
     flow: FlowFragmentFragment,
     messageLogs: MessageLogFragmentFragment[],
-    terminalLogs: TerminalLogFragmentFragment[] = [],
+    _terminalLogs: TerminalLogFragmentFragment[] = [],
 ): ResultOf<typeof FlowDocument> => ({
-    agentLogs: [],
     flow,
+    // The flow query carries a slim message list; the heavy content of the messages
+    // written outside a subtask comes from this sibling list (the ones inside a
+    // subtask are fetched lazily). The fixtures still build full messages, so mirror
+    // them here instead of rendering every thinking/result as empty.
+    flowLooseMessageLogs: messageLogs
+        .filter((log) => !log.subtaskId && !log.taskId)
+        .map((log) => {
+            const content = log as MessageLogFragmentFragment & Partial<MessageLogContentFragmentFragment>;
+
+            return entity('MessageLog', {
+                id: log.id,
+                result: content.result ?? '',
+                resultFormat: content.resultFormat ?? ResultFormat.Plain,
+                thinking: content.thinking ?? null,
+            });
+        }),
     messageLogs,
+    msgchains: [],
     screenshots: [],
     searchLogs: [],
     tasks: [],
-    terminalLogs,
-    vectorStoreLogs: [],
 });
 
 const noAssistants: ResultOf<typeof AssistantsDocument> = { assistants: [] };
@@ -187,6 +203,15 @@ export const flowsCassette = (override: Cassette = {}): Cassette =>
                     { data: flowQueryData(FLOW_B, messagesFor('6', FLOW_B_INITIAL_IDS)), variables: { id: '6' } },
                 ],
                 flows: [{ data: { flows: [FLOW_A, FLOW_B] } }],
+                // The desktop layout opens the Terminal side tab by default, and that
+                // panel fetches its logs through its own query (the flow query no
+                // longer carries them), so every flow landing asks for them. Mock
+                // both seeded flows here instead of in each spec; flow A's fixtures
+                // are the ones the terminal spec reads back from the xterm buffer.
+                flowTerminalLogs: [
+                    { data: { terminalLogs: FLOW_A_TERMINAL_LOGS }, variables: { flowId: FLOW_A.id } },
+                    { data: { terminalLogs: [] }, variables: { flowId: FLOW_B.id } },
+                ],
             },
             rest: baseRest(),
             subscriptions: {
@@ -255,13 +280,16 @@ const TABS_TASK = entity('Task', {
     status: StatusType.Finished,
     subtasks: [
         entity('Subtask', {
+            budgetSeconds: 300,
             createdAt: T,
             description: 'Run an nmap sweep',
+            evidence: ['service-banner-evidence'],
             id: '21',
             result: 'Ports 22, 80 open',
             status: StatusType.Finished,
             taskId: '11',
             title: 'E2E Subtask Scan',
+            type: 'enumeration',
             updatedAt: T,
         }),
     ],
@@ -388,14 +416,13 @@ const PNG_1X1 = Buffer.from(
 );
 
 const flowTabsData: ResultOf<typeof FlowDocument> = {
-    agentLogs: [TABS_AGENT_LOG],
     flow: FLOW_A,
+    flowLooseMessageLogs: [],
     messageLogs: [],
+    msgchains: [],
     screenshots: [TABS_SCREENSHOT, TABS_SCREENSHOT_NEWER, TABS_SCREENSHOT_NEWEST],
     searchLogs: [TABS_SEARCH_LOG],
     tasks: [TABS_TASK],
-    terminalLogs: [],
-    vectorStoreLogs: [TABS_VECTOR_LOG],
 };
 
 const flowUsage: UsageStatsFragmentFragment = entity('UsageStats', {
@@ -638,7 +665,10 @@ export const flowReportCassette = (): Cassette =>
     flowsCassette({
         queries: {
             flow: [{ data: flowTabsData, variables: { id: '5' } }],
+            flowAgentLogs: [{ data: { agentLogs: [TABS_AGENT_LOG] }, variables: { flowId: '5' } }],
             flowReport: [{ data: flowReportData, variables: { id: '5' } }],
+            flowTerminalLogs: [{ data: { terminalLogs: [] }, variables: { flowId: '5' } }],
+            flowVectorStoreLogs: [{ data: { vectorStoreLogs: [TABS_VECTOR_LOG] }, variables: { flowId: '5' } }],
         },
         subscriptions: { messageLogAdded: [{ frames: [], variables: { flowId: '5' } }] },
     });
@@ -648,8 +678,26 @@ export const flowTabsCassette = (override: Cassette = {}): Cassette =>
         flowsCassette({
             queries: {
                 flow: [{ data: flowTabsData, variables: { id: '5' } }],
+                flowAgentLogs: [{ data: { agentLogs: [TABS_AGENT_LOG] }, variables: { flowId: '5' } }],
+                flowExecutionStats: [
+                    {
+                        data: {
+                            flowExecutionStats: entity('FlowExecutionStats', {
+                                flowId: FLOW_A.id,
+                                flowTitle: FLOW_A.title,
+                                tasks: [],
+                                totalAssistantsCount: 0,
+                                totalDurationSeconds: 0,
+                                totalToolcallsCount: 0,
+                            }),
+                        },
+                        variables: { flowId: '5' },
+                    },
+                ],
                 flowFiles: [{ data: flowFiles, variables: { flowId: '5' } }],
                 flowStatsByFlow: [{ data: flowStatsByFlow, variables: { flowId: '5' } }],
+                flowTerminalLogs: [{ data: { terminalLogs: [] }, variables: { flowId: '5' } }],
+                flowVectorStoreLogs: [{ data: { vectorStoreLogs: [TABS_VECTOR_LOG] }, variables: { flowId: '5' } }],
                 // The Dashboard tab queries the Graphiti flag even when the
                 // Analytics sub-tab is never opened.
                 kgDashboardEnabled: [{ data: { kgDashboardEnabled: true } }],
