@@ -29,6 +29,7 @@ import (
 	"pentagi/pkg/server/services"
 	"pentagi/pkg/server/update"
 	"pentagi/pkg/shell"
+	"pentagi/pkg/skills"
 	"pentagi/pkg/timezone"
 
 	_ "pentagi/pkg/server/docs" // swagger docs
@@ -68,6 +69,8 @@ var frontendRoutes = []string{
 	"/templates",
 	"/resources",
 	"/knowledges",
+	"/skills",
+	"/reports",
 	"/dashboard",
 }
 
@@ -120,6 +123,7 @@ func NewRouter(
 	cfg *config.Config,
 	providers providers.ProviderController,
 	controller controller.FlowController,
+	reports controller.ReportController,
 	subscriptions subscriptions.SubscriptionsController,
 	dockerClient docker.DockerClient,
 	updates *update.Service,
@@ -175,6 +179,10 @@ func NewRouter(
 		}
 	}
 	var knowledgeStore = knowledge.NewKnowledgeStore(db, pgStore, embedder, subscriptions.NewKnowledgePublisher, cfg.EmbeddingMaxTextBytes)
+	var skillStore *skills.Store
+	if embedder.IsAvailable() && cfg.PgxPool != nil {
+		skillStore = skills.NewStore(cfg.PgxPool, embedder, cfg.EmbeddingMaxTextBytes)
+	}
 
 	// ---- Knowledge-graph dashboard (read-only Neo4j) ------------------------
 	// Backs the in-flow Graphiti dashboard (attack chain, credentials, infra,
@@ -236,6 +244,7 @@ func NewRouter(
 	settingsService := services.NewSettingsService(cfg)
 	flowService := services.NewFlowService(orm, db, providers, controller, subscriptions)
 	flowFileService := services.NewFlowFileService(orm, cfg.DataDir, cfg.TenantPrefix(), dockerClient, subscriptions)
+	reportArchiveService := services.NewReportArchiveService(cfg.DataDir, cfg.TenantPrefix(), dockerClient, reports)
 	shellManager := shell.NewManager(dockerClient, cfg.FlowShellMaxTerminals, logrus.StandardLogger())
 	flowShellService := services.NewFlowShellService(
 		orm, cfg.TenantPrefix(), dockerClient, shellManager, cfg.CorsOrigins, cfg.FlowShellEnabled)
@@ -257,9 +266,12 @@ func NewRouter(
 	analyticsService := services.NewAnalyticsService(orm, timezones)
 	tokenService := services.NewTokenService(orm, cfg.AuthSalt(), tokenCache, subscriptions)
 	knowledgeService := services.NewKnowledgeService(orm, knowledgeStore)
+	skillsService := services.NewSkillsService(skillStore, cfg.DataDir, skills.NewHTTPExtractor(
+		cfg.IngestURL, cfg.IngestToken, time.Duration(cfg.IngestTimeout)*time.Second,
+	))
 	anonymizerService := services.NewAnonymizerService(textReplacer)
 	graphqlService := services.NewGraphqlService(
-		db, cfg, baseURL, cfg.CorsOrigins, tokenCache, providers, controller, subscriptions, knowledgeStore, textReplacer,
+		db, cfg, baseURL, cfg.CorsOrigins, tokenCache, providers, controller, reports, subscriptions, knowledgeStore, skillStore, textReplacer,
 		updates, timezones, kgDashboard,
 	)
 
@@ -343,32 +355,34 @@ func NewRouter(
 	privateUserGroup.Use(authMiddleware.AuthUserRequired)
 
 	registerPrivateRoutes(privateGroup, privateUserGroup, privateServices{
-		agentlog:     agentlogService,
-		analytics:    analyticsService,
-		anonymizer:   anonymizerService,
-		assistant:    assistantService,
-		assistantlog: assistantlogService,
-		container:    containerService,
-		flow:         flowService,
-		flowFile:     flowFileService,
-		flowShell:    flowShellService,
-		graphql:      graphqlService,
-		knowledge:    knowledgeService,
-		msglog:       msglogService,
-		prompt:       promptService,
-		provider:     providerService,
-		resource:     resourceService,
-		role:         roleService,
-		screenshot:   screenshotService,
-		searchlog:    searchlogService,
-		settings:     settingsService,
-		subtask:      subtaskService,
-		task:         taskService,
-		termlog:      termlogService,
-		token:        tokenService,
-		toolcall:     toolcallService,
-		user:         userService,
-		vecstorelog:  vecstorelogService,
+		agentlog:      agentlogService,
+		analytics:     analyticsService,
+		anonymizer:    anonymizerService,
+		assistant:     assistantService,
+		assistantlog:  assistantlogService,
+		container:     containerService,
+		flow:          flowService,
+		flowFile:      flowFileService,
+		flowShell:     flowShellService,
+		graphql:       graphqlService,
+		knowledge:     knowledgeService,
+		skills:        skillsService,
+		msglog:        msglogService,
+		prompt:        promptService,
+		provider:      providerService,
+		resource:      resourceService,
+		reportArchive: reportArchiveService,
+		role:          roleService,
+		screenshot:    screenshotService,
+		searchlog:     searchlogService,
+		settings:      settingsService,
+		subtask:       subtaskService,
+		task:          taskService,
+		termlog:       termlogService,
+		token:         tokenService,
+		toolcall:      toolcallService,
+		user:          userService,
+		vecstorelog:   vecstorelogService,
 	})
 
 	if cfg.StaticURL != nil && cfg.StaticURL.Scheme != "" && cfg.StaticURL.Host != "" {
@@ -463,6 +477,28 @@ func setKnowledgeGroup(parent *gin.RouterGroup, svc *services.KnowledgeService) 
 	}
 }
 
+func setSkillsGroup(parent *gin.RouterGroup, svc *services.SkillsService) {
+	sg := parent.Group("/skills")
+	{
+		sg.GET("/", auth.PrivilegesRequired("skills.view"), svc.List)
+		sg.POST("/import", auth.PrivilegesRequired("skills.create"), svc.Import)
+		sg.POST("/import/file", auth.PrivilegesRequired("skills.create"), svc.ImportFile)
+		sg.POST("/search", auth.PrivilegesRequired("skills.search"), svc.Search)
+		sg.GET("/duplicates", auth.PrivilegesRequired("skills.view"), svc.Duplicates)
+		sg.POST("/merge", auth.PrivilegesRequired("skills.edit"), svc.Merge)
+		sg.GET(":idOrSlug", auth.PrivilegesRequired("skills.view"), svc.Get)
+		sg.DELETE(":idOrSlug", auth.PrivilegesRequired("skills.delete"), svc.Delete)
+		sg.GET(":idOrSlug/versions", auth.PrivilegesRequired("skills.view"), svc.Versions)
+		sg.GET(":idOrSlug/versions/:version", auth.PrivilegesRequired("skills.view"), svc.Version)
+		sg.GET(":idOrSlug/diff", auth.PrivilegesRequired("skills.view"), svc.Diff)
+		sg.POST(":idOrSlug/publish", auth.PrivilegesRequired("skills.edit"), svc.Publish)
+		sg.GET("/:idOrSlug/files", auth.PrivilegesRequired("skills.view"), svc.ListFiles)
+		sg.POST("/:idOrSlug/files", auth.PrivilegesRequired("skills.edit"), svc.UploadFiles)
+		sg.GET("/:idOrSlug/files/*path", auth.PrivilegesRequired("skills.view"), svc.DownloadFile)
+		sg.DELETE("/:idOrSlug/files/*path", auth.PrivilegesRequired("skills.edit"), svc.DeleteFile)
+	}
+}
+
 func setProvidersGroup(parent *gin.RouterGroup, svc *services.ProviderService) {
 	providersGroup := parent.Group("/providers")
 	{
@@ -478,32 +514,34 @@ func setSettingsGroup(parent *gin.RouterGroup, svc *services.SettingsService) {
 }
 
 type privateServices struct {
-	agentlog     *services.AgentlogService
-	analytics    *services.AnalyticsService
-	anonymizer   *services.AnonymizerService
-	assistant    *services.AssistantService
-	assistantlog *services.AssistantlogService
-	container    *services.ContainerService
-	flow         *services.FlowService
-	flowFile     *services.FlowFileService
-	flowShell    *services.FlowShellService
-	graphql      *services.GraphqlService
-	knowledge    *services.KnowledgeService
-	msglog       *services.MsglogService
-	prompt       *services.PromptService
-	provider     *services.ProviderService
-	resource     *services.ResourceService
-	role         *services.RoleService
-	screenshot   *services.ScreenshotService
-	searchlog    *services.SearchlogService
-	settings     *services.SettingsService
-	subtask      *services.SubtaskService
-	task         *services.TaskService
-	termlog      *services.TermlogService
-	token        *services.TokenService
-	toolcall     *services.ToolcallService
-	user         *services.UserService
-	vecstorelog  *services.VecstorelogService
+	agentlog      *services.AgentlogService
+	analytics     *services.AnalyticsService
+	anonymizer    *services.AnonymizerService
+	assistant     *services.AssistantService
+	assistantlog  *services.AssistantlogService
+	container     *services.ContainerService
+	flow          *services.FlowService
+	flowFile      *services.FlowFileService
+	flowShell     *services.FlowShellService
+	graphql       *services.GraphqlService
+	knowledge     *services.KnowledgeService
+	skills        *services.SkillsService
+	msglog        *services.MsglogService
+	prompt        *services.PromptService
+	provider      *services.ProviderService
+	resource      *services.ResourceService
+	reportArchive *services.ReportArchiveService
+	role          *services.RoleService
+	screenshot    *services.ScreenshotService
+	searchlog     *services.SearchlogService
+	settings      *services.SettingsService
+	subtask       *services.SubtaskService
+	task          *services.TaskService
+	termlog       *services.TermlogService
+	token         *services.TokenService
+	toolcall      *services.ToolcallService
+	user          *services.UserService
+	vecstorelog   *services.VecstorelogService
 }
 
 func registerAuthRoutes(authGroup *gin.RouterGroup, authService *services.AuthService) {
@@ -521,12 +559,14 @@ func registerPrivateRoutes(tokenTier, userTier *gin.RouterGroup, svc privateServ
 	setGraphqlGroup(tokenTier, svc.graphql)
 
 	setKnowledgeGroup(tokenTier, svc.knowledge)
+	setSkillsGroup(tokenTier, svc.skills)
 	setProvidersGroup(tokenTier, svc.provider)
 	setSettingsGroup(tokenTier, svc.settings)
 	setFlowsGroup(tokenTier, svc.flow)
 	setFlowFilesGroup(tokenTier, svc.flowFile)
 	setFlowShellGroup(tokenTier, svc.flowShell)
 	setResourcesGroup(tokenTier, svc.resource)
+	setReportArchiveGroup(tokenTier, svc.reportArchive)
 	setTasksGroup(tokenTier, svc.task)
 	setSubtasksGroup(tokenTier, svc.subtask)
 	setContainersGroup(tokenTier, svc.container)
@@ -624,6 +664,20 @@ func setFlowShellGroup(parent *gin.RouterGroup, svc *services.FlowShellService) 
 		flowShellGroup.POST("/", svc.CreateFlowShell)
 		flowShellGroup.DELETE("/:terminalID", svc.DeleteFlowShell)
 		flowShellGroup.GET("/:terminalID/ws", svc.AttachFlowShell)
+	}
+}
+
+func setReportArchiveGroup(parent *gin.RouterGroup, svc *services.ReportArchiveService) {
+	reportGroup := parent.Group("/flows/:flowID/reports")
+	{
+		reportGroup.GET("/:reportID/archive", svc.ArchiveReport)
+		reportGroup.GET("/:reportID/branding/logo", svc.ReportBrandingLogo)
+	}
+	// Report templates are user-scoped, not flow-scoped: the Settings editor reads
+	// a template's stored logo here (backlog v2, L3).
+	templateGroup := parent.Group("/report-templates")
+	{
+		templateGroup.GET("/:templateID/branding/logo", svc.ReportTemplateBrandingLogo)
 	}
 }
 
