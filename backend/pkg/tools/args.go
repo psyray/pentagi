@@ -502,6 +502,9 @@ func (d Done) Validate() error {
 }
 
 func (sp SubtaskPatch) Validate() error {
+	if len(sp.Operations) > MaxSubtaskPatchOperations {
+		return fmt.Errorf("patch has %d operations, maximum is %d; split the changes across refinement rounds", len(sp.Operations), MaxSubtaskPatchOperations)
+	}
 	for i, op := range sp.Operations {
 		switch op.Op {
 		case SubtaskOpAdd:
