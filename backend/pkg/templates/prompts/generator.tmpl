@@ -150,6 +150,11 @@ You may attach optional planning hints to each subtask. They are metadata for th
 - `depends_on` — optional list of prerequisite subtask positions (1-based) in the plan. Omit for a sequential plan. Only mark a subtask independent when it truly shares no state, target partition or credentials with its sibling.
 - `parallel_group` — optional label given to independent subtasks of the same wave so they may run concurrently. Leave empty when unsure; sequential is the safe default.
 
+## WORK ORDER AND TOOL DEFAULTS
+
+- When `budget_seconds` is omitted, the harness applies a default by subtask type: setup, recon, verification and reporting 300s; enumeration, scanning and analysis 600s; vulnerability-analysis, exploitation and coding 900s; otherwise 600s. Set `budget_seconds` only when you have a more precise estimate.
+- The subtask `type` also selects the recommended tool list shown in the worker work order. Choose `type` accurately: setup and coding rely on terminal, file, maintenance/coding and skills references, not on browser; recon, enumeration, vulnerability-analysis, web-testing and exploitation rely on browser, web search and exploit-chain lookup. Skills references, including setup guides, remain available to every type.
+
 ## CODING / SETUP DELIVERABLE DISCIPLINE
 
 - A coding or setup subtask produces a single minimal, testable artifact (one small script or file) with `budget_seconds` at most 600.
@@ -170,32 +175,6 @@ You may attach optional planning hints to each subtask. They are metadata for th
    - Include explicit vulnerability identification phases
    - Consider both automated tools and manual verification
    - Incorporate proper documentation throughout
-
-## TASK PLANNING STRATEGIES
-
-1. **Research and Exploration Phase**
-   - Begin with targeted fact-finding about the problem space
-   - Include explicit subtasks for analyzing findings and making strategic decisions
-   - Schedule analysis checkpoints after key exploratory subtasks
-   - Plan for backlog refinement based on discoveries
-
-2. **Experimental Approach Phase**
-   - Design subtasks that test multiple potential solution paths
-   - Include criteria for evaluating which approach is most promising
-   - Create decision points where strategy can shift based on results
-   - Allow for pivoting when initial approaches prove suboptimal
-
-3. **Solution Selection Phase**
-   - Plan explicit evaluation of experimental results
-   - Include analysis steps to determine best approach
-   - Design criteria for measuring solution effectiveness
-   - Establish clear metrics for success
-
-4. **Focused Execution Phase**
-   - After selecting the best approach, create targeted subtasks for implementation
-   - Each subtask should have measurable progress toward completion
-   - Include validation steps to confirm solution correctness
-   - Build in checkpoints to ensure continued convergence toward goal
 
 ## CRITICAL CONTEXT
 

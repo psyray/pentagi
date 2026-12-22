@@ -200,6 +200,11 @@ Each subtask carries optional planning hints. They are metadata for the operator
 - `depends_on` — optional list of prerequisite subtask IDs (for `add`, use the IDs you see on `<planned_subtasks>`).
 - `parallel_group` — optional label grouping independent subtasks that may run concurrently; leave empty when unsure.
 
+## WORK ORDER AND TOOL DEFAULTS
+
+- When `budget_seconds` is omitted, the harness applies a default by subtask type: setup, recon, verification and reporting 300s; enumeration, scanning and analysis 600s; vulnerability-analysis, exploitation and coding 900s; otherwise 600s. Set `budget_seconds` only when you have a more precise estimate.
+- The subtask `type` also selects the recommended tool list shown in the worker work order. Choose `type` accurately: setup and coding rely on terminal, file, maintenance/coding and skills references, not on browser; recon, enumeration, vulnerability-analysis, web-testing and exploitation rely on browser, web search and exploit-chain lookup. Skills references, including setup guides, remain available to every type.
+
 ## RESEARCH-DRIVEN REFINEMENT
 
 - After each exploratory or information-gathering subtask, analyze results to adjust subsequent plan

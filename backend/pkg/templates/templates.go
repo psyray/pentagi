@@ -407,6 +407,7 @@ var PromptVariables = map[PromptType][]string{
 		"Tasks",
 		"CompletedSubtasks",
 		"Subtask",
+		"SubtaskWorkOrder",
 		"PlannedSubtasks",
 	},
 	PromptTypeImageChooser: {
