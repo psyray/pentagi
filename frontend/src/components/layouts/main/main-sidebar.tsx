@@ -1,9 +1,11 @@
 import { Avatar, AvatarFallback } from '@radix-ui/react-avatar';
 import {
+    ChevronRight,
     ChevronsUpDown,
     Clock,
     FileText,
     Folder,
+    FolderKanban,
     GitFork,
     LayoutDashboard,
     LibraryBig,
@@ -14,17 +16,19 @@ import {
     ScrollText,
     Settings,
     Settings2,
+    Sparkles,
     Star,
     Sun,
     UserIcon,
 } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useLocation, useMatch, useParams } from 'react-router-dom';
 
 import type { Flow } from '@/providers/sidebar-flows-provider';
 import type { Theme } from '@/providers/theme-provider';
 
 import Logo from '@/components/icons/logo';
+import { ProjectIcon } from '@/components/shared/project-visuals';
 import { VersionPanel } from '@/components/shared/version-panel';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -47,6 +51,9 @@ import {
     SidebarMenuAction,
     SidebarMenuButton,
     SidebarMenuItem,
+    SidebarMenuSub,
+    SidebarMenuSubButton,
+    SidebarMenuSubItem,
     SidebarRail,
 } from '@/components/ui/sidebar';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -55,6 +62,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { routes } from '@/lib/routes';
 import { formatAccountProvider } from '@/lib/utils/format';
 import { useFavorites } from '@/providers/favorites-provider';
+import { useProjects } from '@/providers/projects-provider';
 import { useSidebarFlows } from '@/providers/sidebar-flows-provider';
 import { useUser } from '@/providers/user-provider';
 
@@ -73,6 +81,7 @@ export function MainSidebar() {
     const isTemplatesActive = useMatch('/templates/*');
     const isKnowledgesActive = useMatch('/knowledges/*');
     const isReportsActive = useMatch('/reports/*');
+    const isSkillsActive = useMatch('/skills/*');
     const isResourcesActive = useMatch('/resources/*');
     const isSettingsActive = useMatch('/settings/*');
     const { flowId: flowIdParam } = useParams<{ flowId: string }>();
@@ -81,7 +90,23 @@ export function MainSidebar() {
     const user = authInfo?.user;
     const { setTheme, theme } = useTheme();
     const { addFavoriteFlow, canToggleFavorite, favoriteFlowIds, removeFavoriteFlow } = useFavorites();
+    const { projects } = useProjects();
     const { flows } = useSidebarFlows();
+    const [expandedProjectIds, setExpandedProjectIds] = useState<Set<string>>(new Set());
+
+    const toggleProject = (projectId: string) => {
+        setExpandedProjectIds((previous) => {
+            const next = new Set(previous);
+
+            if (next.has(projectId)) {
+                next.delete(projectId);
+            } else {
+                next.add(projectId);
+            }
+
+            return next;
+        });
+    };
 
     const resourcesUpload = useResourcesUpload();
 
@@ -249,6 +274,29 @@ export function MainSidebar() {
                                     </SidebarMenuButton>
                                 </SidebarMenuItem>
                             )}
+                            <SidebarMenuItem>
+                                <SidebarMenuButton
+                                    asChild
+                                    isActive={!!isSkillsActive}
+                                >
+                                    <Link to={routes.skills}>
+                                        <Sparkles />
+                                        Skills
+                                    </Link>
+                                </SidebarMenuButton>
+                                <SidebarMenuAction
+                                    asChild
+                                    className="data-[state=open]:bg-accent rounded-sm"
+                                    showOnHover
+                                >
+                                    <Link
+                                        aria-label="New skill"
+                                        to={routes.newSkill}
+                                    >
+                                        <Plus />
+                                    </Link>
+                                </SidebarMenuAction>
+                            </SidebarMenuItem>
                         </SidebarMenu>
                     </SidebarGroupContent>
                 </SidebarGroup>
@@ -294,6 +342,86 @@ export function MainSidebar() {
                                         onToggleFavorite={removeFavoriteFlow}
                                     />
                                 ))}
+                            </SidebarMenu>
+                        </SidebarGroupContent>
+                    </SidebarGroup>
+                )}
+                {projects.length > 0 && (
+                    <SidebarGroup>
+                        <SidebarGroupLabel className="flex items-center gap-2">
+                            <FolderKanban />
+                            Projects
+                        </SidebarGroupLabel>
+                        <SidebarGroupContent>
+                            <SidebarMenu>
+                                {projects.map((project) => {
+                                    const projectId = String(project.id);
+                                    const expanded = expandedProjectIds.has(projectId);
+                                    const projectFlows = flows
+                                        .filter((flow) =>
+                                            (flow.projects ?? []).some((item) => String(item.id) === projectId),
+                                        )
+                                        .sort((a, b) => Number(b.id) - Number(a.id));
+                                    const href = `${routes.flows}?project=${encodeURIComponent(projectId)}`;
+                                    const isActive =
+                                        location.pathname === routes.flows &&
+                                        new URLSearchParams(location.search).getAll('project').includes(projectId);
+
+                                    return (
+                                        <SidebarMenuItem key={project.id}>
+                                            <SidebarMenuButton
+                                                asChild
+                                                isActive={isActive}
+                                            >
+                                                <Link to={href}>
+                                                    <ProjectIcon
+                                                        className="size-4"
+                                                        project={project}
+                                                    />
+                                                    <span className="truncate">{project.name}</span>
+                                                </Link>
+                                            </SidebarMenuButton>
+                                            <SidebarMenuAction
+                                                aria-expanded={expanded}
+                                                aria-label={`Toggle ${project.name} flows`}
+                                                onClick={() => toggleProject(projectId)}
+                                                showOnHover={false}
+                                            >
+                                                <ChevronRight
+                                                    className={
+                                                        expanded
+                                                            ? 'rotate-90 transition-transform'
+                                                            : 'transition-transform'
+                                                    }
+                                                />
+                                            </SidebarMenuAction>
+                                            {expanded && (
+                                                <SidebarMenuSub>
+                                                    {projectFlows.length === 0 ? (
+                                                        <SidebarMenuSubItem>
+                                                            <span className="text-muted-foreground px-2 py-1 text-xs">
+                                                                No flows
+                                                            </span>
+                                                        </SidebarMenuSubItem>
+                                                    ) : (
+                                                        projectFlows.map((flow) => (
+                                                            <SidebarMenuSubItem key={flow.id}>
+                                                                <SidebarMenuSubButton
+                                                                    asChild
+                                                                    isActive={flowId === Number(flow.id)}
+                                                                >
+                                                                    <Link to={routes.flow(flow.id)}>
+                                                                        <span className="truncate">{flow.title}</span>
+                                                                    </Link>
+                                                                </SidebarMenuSubButton>
+                                                            </SidebarMenuSubItem>
+                                                        ))
+                                                    )}
+                                                </SidebarMenuSub>
+                                            )}
+                                        </SidebarMenuItem>
+                                    );
+                                })}
                             </SidebarMenu>
                         </SidebarGroupContent>
                     </SidebarGroup>

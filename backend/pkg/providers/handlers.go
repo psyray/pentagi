@@ -19,6 +19,7 @@ import (
 	"pentagi/pkg/tools"
 
 	"github.com/sirupsen/logrus"
+	"github.com/vxcontrol/langchaingo/llms"
 )
 
 func wrapError(ctx context.Context, msg string, err error) error {
@@ -103,7 +104,7 @@ func (fp *flowProvider) GetAskAdviceHandler(ctx context.Context, taskID, subtask
 				"SummarizationToolName":   cast.SummarizationToolName,
 				"SummarizedContentPrefix": strings.ReplaceAll(csum.SummarizedContentPrefix, "\n", "\\n"),
 				"ExecutionContext":        executionContext,
-				"Cwd":                     docker.WorkFolderPathInContainer,
+				"Cwd":                     fp.cwdFor(subtaskID),
 				"Lang":                    fp.language,
 				"CurrentTime":             getCurrentTime(),
 				"ToolPlaceholder":         ToolPlaceholder,
@@ -186,7 +187,7 @@ func (fp *flowProvider) GetAskAdviceHandler(ctx context.Context, taskID, subtask
 				"MemoristToolName":          tools.MemoristToolName,
 				"AdviceToolName":            tools.AdviceToolName,
 				"DockerImage":               fp.image,
-				"Cwd":                       docker.WorkFolderPathInContainer,
+				"Cwd":                       fp.cwdFor(subtaskID),
 				"ContainerPorts":            fp.getContainerPortsDescription(),
 				"UserFiles":                 fp.userFilesListing(),
 			},
@@ -226,7 +227,13 @@ func (fp *flowProvider) GetAskAdviceHandler(ctx context.Context, taskID, subtask
 
 		msgChainType := database.MsgchainTypeAdviser
 		opt := agentByChain[msgChainType]
-		advice, err := fp.performSimpleChain(ctx, taskID, subtaskID, opt, msgChainType, systemAdviserTmpl, userAdviserTmpl)
+		var adviceOptions []llms.CallOption
+		if isVerdictTemperatureZero(ctx) {
+			adviceOptions = append(adviceOptions, llms.WithTemperature(0))
+		}
+		advice, err := fp.performSimpleChainWithOptions(
+			ctx, taskID, subtaskID, opt, msgChainType, systemAdviserTmpl, userAdviserTmpl, adviceOptions...,
+		)
 		if err != nil {
 			return "", wrapError(ctx, "failed to get advice", err)
 		}
@@ -244,9 +251,13 @@ func (fp *flowProvider) GetAskAdviceHandler(ctx context.Context, taskID, subtask
 			return "", fmt.Errorf("failed to unmarshal ask advice payload: %w", err)
 		}
 
-		enriches, err := enricherHandler(ctx, ask)
-		if err != nil {
-			return "", err
+		var enriches string
+		if ask.Enrich.Bool() && !isHarnessAdvice(ctx) && fp.allowEnricher(subtaskID, ask.Question) {
+			var err error
+			enriches, err = enricherHandler(ctx, ask)
+			if err != nil {
+				return "", err
+			}
 		}
 
 		advice, err := adviserHandler(ctx, ask, enriches)
@@ -289,13 +300,14 @@ func (fp *flowProvider) GetCoderHandler(ctx context.Context, taskID, subtaskID *
 				"SummarizationToolName":   cast.SummarizationToolName,
 				"SummarizedContentPrefix": strings.ReplaceAll(csum.SummarizedContentPrefix, "\n", "\\n"),
 				"DockerImage":             fp.image,
-				"Cwd":                     docker.WorkFolderPathInContainer,
+				"Cwd":                     fp.cwdFor(subtaskID),
 				"ContainerPorts":          fp.getContainerPortsDescription(),
 				"ExecutionContext":        executionContext,
 				"Lang":                    fp.language,
 				"CurrentTime":             getCurrentTime(),
 				"ToolPlaceholder":         ToolPlaceholder,
 				"UserFiles":               fp.userFilesListing(),
+				"SkillCatalogue":          fp.skillCatalogueText(ctx),
 			},
 		}
 
@@ -386,13 +398,14 @@ func (fp *flowProvider) GetInstallerHandler(ctx context.Context, taskID, subtask
 				"SummarizationToolName":     cast.SummarizationToolName,
 				"SummarizedContentPrefix":   strings.ReplaceAll(csum.SummarizedContentPrefix, "\n", "\\n"),
 				"DockerImage":               fp.image,
-				"Cwd":                       docker.WorkFolderPathInContainer,
+				"Cwd":                       fp.cwdFor(subtaskID),
 				"ContainerPorts":            fp.getContainerPortsDescription(),
 				"ExecutionContext":          executionContext,
 				"Lang":                      fp.language,
 				"CurrentTime":               getCurrentTime(),
 				"ToolPlaceholder":           ToolPlaceholder,
 				"UserFiles":                 fp.userFilesListing(),
+				"SkillCatalogue":            fp.skillCatalogueText(ctx),
 			},
 		}
 
@@ -521,7 +534,7 @@ func (fp *flowProvider) GetMemoristHandler(ctx context.Context, taskID, subtaskI
 				"SummarizationToolName":   cast.SummarizationToolName,
 				"SummarizedContentPrefix": strings.ReplaceAll(csum.SummarizedContentPrefix, "\n", "\\n"),
 				"DockerImage":             fp.image,
-				"Cwd":                     docker.WorkFolderPathInContainer,
+				"Cwd":                     fp.cwdFor(subtaskID),
 				"ContainerPorts":          fp.getContainerPortsDescription(),
 				"ExecutionContext":        executionContext,
 				"Lang":                    fp.language,
@@ -628,13 +641,14 @@ func (fp *flowProvider) GetPentesterHandler(ctx context.Context, taskID, subtask
 				"SummarizedContentPrefix":    strings.ReplaceAll(csum.SummarizedContentPrefix, "\n", "\\n"),
 				"IsDefaultDockerImage":       fp.isPentestImage(),
 				"DockerImage":                fp.image,
-				"Cwd":                        docker.WorkFolderPathInContainer,
+				"Cwd":                        fp.cwdFor(subtaskID),
 				"ContainerPorts":             fp.getContainerPortsDescription(),
 				"ExecutionContext":           executionContext,
 				"Lang":                       fp.language,
 				"CurrentTime":                getCurrentTime(),
 				"ToolPlaceholder":            ToolPlaceholder,
 				"UserFiles":                  fp.userFilesListing(),
+				"SkillCatalogue":             fp.skillCatalogueText(ctx),
 			},
 		}
 
@@ -722,11 +736,12 @@ func (fp *flowProvider) GetSubtaskSearcherHandler(ctx context.Context, taskID, s
 				"SummarizationToolName":   cast.SummarizationToolName,
 				"SummarizedContentPrefix": strings.ReplaceAll(csum.SummarizedContentPrefix, "\n", "\\n"),
 				"ExecutionContext":        executionContext,
-				"Cwd":                     docker.WorkFolderPathInContainer,
+				"Cwd":                     fp.cwdFor(subtaskID),
 				"Lang":                    fp.language,
 				"CurrentTime":             getCurrentTime(),
 				"ToolPlaceholder":         ToolPlaceholder,
 				"UserFiles":               fp.userFilesListing(),
+				"SkillCatalogue":          fp.skillCatalogueText(ctx),
 			},
 		}
 
@@ -813,11 +828,12 @@ func (fp *flowProvider) GetTaskSearcherHandler(ctx context.Context, taskID int64
 				"SummarizationToolName":   cast.SummarizationToolName,
 				"SummarizedContentPrefix": strings.ReplaceAll(csum.SummarizedContentPrefix, "\n", "\\n"),
 				"ExecutionContext":        executionContext,
-				"Cwd":                     docker.WorkFolderPathInContainer,
+				"Cwd":                     fp.cwdFor(nil),
 				"Lang":                    fp.language,
 				"CurrentTime":             getCurrentTime(),
 				"ToolPlaceholder":         ToolPlaceholder,
 				"UserFiles":               fp.userFilesListing(),
+				"SkillCatalogue":          fp.skillCatalogueText(ctx),
 			},
 		}
 
@@ -884,6 +900,18 @@ func (fp *flowProvider) GetSummarizeResultHandler(taskID, subtaskID *int64) tool
 		ctx, span := obs.Observer.NewSpan(ctx, obs.SpanKindInternal, "providers.flowProvider.getSummarizeResultHandler")
 		defer span.End()
 
+		systemSummarizerTmpl, err := fp.prompter.RenderTemplate(templates.PromptTypeSummarizer, map[string]any{
+			"TaskID":                  taskID,
+			"SubtaskID":               subtaskID,
+			"CurrentTime":             getCurrentTime(),
+			"SummarizedContentPrefix": strings.ReplaceAll(csum.SummarizedContentPrefix, "\n", "\\n"),
+		})
+		if err != nil {
+			return "", wrapError(ctx, "failed to get summarizer template", err)
+		}
+
+		result = fp.trimSummarizerInput(result, systemSummarizerTmpl)
+
 		// Return cached summary for identical input without calling the LLM.
 		cacheKey := sha256.Sum256([]byte(result))
 		if fp.summarizerCache != nil {
@@ -903,25 +931,6 @@ func (fp *flowProvider) GetSummarizeResultHandler(taskID, subtaskID *int64) tool
 			}),
 		)
 		ctx, _ = summarizerAgent.Observation(ctx)
-
-		systemSummarizerTmpl, err := fp.prompter.RenderTemplate(templates.PromptTypeSummarizer, map[string]any{
-			"TaskID":                  taskID,
-			"SubtaskID":               subtaskID,
-			"CurrentTime":             getCurrentTime(),
-			"SummarizedContentPrefix": strings.ReplaceAll(csum.SummarizedContentPrefix, "\n", "\\n"),
-		})
-		if err != nil {
-			return "", wrapErrorEndAgentSpan(ctx, summarizerAgent, "failed to get summarizer template", err)
-		}
-
-		// TODO: here need to summarize result by chunks in iterations
-		if len(result) > 2*msgSummarizerLimit {
-			result = database.SanitizeUTF8(
-				result[:msgSummarizerLimit] +
-					"\n\n{TRUNCATED}...\n\n" +
-					result[len(result)-msgSummarizerLimit:],
-			)
-		}
 
 		msgChainType := database.MsgchainTypeSummarizer
 		opt := agentByChain[msgChainType]
@@ -943,6 +952,29 @@ func (fp *flowProvider) GetSummarizeResultHandler(taskID, subtaskID *int64) tool
 
 		return summary, nil
 	}
+}
+
+// trimSummarizerInput caps the text a summarizer call carries to what the
+// summarizer model can take beside its system prompt. Models without an
+// adaptive window keep the previous 2 x 32 KiB truncation.
+func (fp *flowProvider) trimSummarizerInput(result, systemSummarizerTmpl string) string {
+	limit := fp.summarizerInputByteLimit(len(systemSummarizerTmpl))
+	if limit <= 0 {
+		limit = 2 * msgSummarizerLimit
+	}
+	if len(result) <= limit {
+		return result
+	}
+
+	const marker = "\n\n{TRUNCATED}...\n\n"
+	keep := limit - len(marker)
+	if keep <= 0 {
+		return database.SanitizeUTF8(result[:limit])
+	}
+	head := keep / 2
+	tail := keep - head
+
+	return database.SanitizeUTF8(result[:head] + marker + result[len(result)-tail:])
 }
 
 func (fp *flowProvider) fixToolCallArgs(
@@ -1001,4 +1033,14 @@ func (fp *flowProvider) fixToolCallArgs(
 	)
 
 	return json.RawMessage(toolCallFixerResult), nil
+}
+
+// cwdFor returns the default working directory exposed to an agent: the
+// subtask workspace when isolation is enabled, otherwise the shared /work.
+func (fp *flowProvider) cwdFor(subtaskID *int64) string {
+	if fp.cfg != nil && fp.cfg.SubtaskWorkspaceIsolation && subtaskID != nil {
+		return docker.SubtaskWorkspacePath(*subtaskID)
+	}
+
+	return docker.WorkFolderPathInContainer
 }

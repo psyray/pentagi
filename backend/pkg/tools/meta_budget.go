@@ -1,0 +1,185 @@
+package tools
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+
+	"pentagi/pkg/config"
+)
+
+// metaBudget caps the tools that do not act on the target. One instance is
+// created per flow by NewFlowToolsExecutor and shared by every agent executor,
+// so the counters are per flow by construction: a runaway adviser cannot starve
+// the target work of the flow.
+//
+// Two levels are enforced. The per-flow cap (MetaFlowLimit) bounds the aggregate
+// of the initiating meta tools, which is what keeps meta work under a third of
+// a short run. The per-tool caps keep one tool in check inside that aggregate.
+//
+// `advice` also covers the enricher delegation (the adviser handler dispatches
+// to the enricher), so capping it caps both `advice` and `enricher_result`.
+type metaBudget struct {
+	mu        sync.Mutex
+	limits    map[string]int
+	counts    map[string]int
+	flowLimit int
+	flowCount int
+	advice    map[string]string
+}
+
+// metaFlowTools are the tools that initiate meta work. `enricher` and
+// `enricher_result` are deliberately excluded: the adviser dispatches to the
+// enricher, so counting them would charge one decision twice.
+var metaFlowTools = map[string]struct{}{
+	AdviceToolName:            {},
+	SearchInMemoryToolName:    {},
+	GraphitiSearchToolName:    {},
+	SearchGuideToolName:       {},
+	StoreGuideToolName:        {},
+	SearchEngagementsToolName: {},
+}
+
+// metaLimit describes the cap that refused a call.
+type metaLimit struct {
+	scope string
+	count int
+	limit int
+}
+
+func newMetaBudget(cfg *config.Config) *metaBudget {
+	if cfg == nil || !cfg.MetaBudgetEnabled {
+		return nil
+	}
+	return &metaBudget{
+		limits: map[string]int{
+			AdviceToolName:         cfg.MetaAdviceLimit,
+			SearchInMemoryToolName: cfg.MetaMemoryLimit,
+			GraphitiSearchToolName: cfg.MetaGraphitiLimit,
+			SearchGuideToolName:    cfg.MetaGuideLimit,
+		},
+		counts:    map[string]int{},
+		flowLimit: cfg.MetaFlowLimit,
+		advice:    map[string]string{},
+	}
+}
+
+// overLimit counts one call and reports the first exhausted cap, if any. The
+// flow cap is checked first: once the aggregate is spent, no meta tool runs
+// anymore. A missing or non-positive limit means unlimited at that level.
+func (b *metaBudget) overLimit(name string) (metaLimit, bool) {
+	if b == nil {
+		return metaLimit{}, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if _, tracked := metaFlowTools[name]; tracked {
+		b.flowCount++
+		if b.flowLimit > 0 && b.flowCount > b.flowLimit {
+			return metaLimit{scope: "flow", count: b.flowCount, limit: b.flowLimit}, true
+		}
+	}
+
+	limit, ok := b.limits[name]
+	if !ok || limit <= 0 {
+		return metaLimit{}, false
+	}
+	b.counts[name]++
+	if b.counts[name] > limit {
+		return metaLimit{scope: name, count: b.counts[name], limit: limit}, true
+	}
+	return metaLimit{}, false
+}
+
+// adviceKey hashes the technical payload of an advice call. The engagement-log
+// message is deliberately excluded: two calls with the same question but a
+// different narration are the same question.
+func adviceKey(args json.RawMessage) string {
+	var payload struct {
+		Question string `json:"question"`
+		Code     string `json:"code"`
+		Output   string `json:"output"`
+	}
+	if err := json.Unmarshal(args, &payload); err != nil {
+		return ""
+	}
+	raw := strings.Join([]string{
+		strings.Join(strings.Fields(payload.Question), " "),
+		strings.Join(strings.Fields(payload.Code), " "),
+		strings.Join(strings.Fields(payload.Output), " "),
+	}, "\x00")
+	if strings.Trim(raw, "\x00 ") == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+func (b *metaBudget) cachedAdvice(key string) (string, bool) {
+	if b == nil || key == "" {
+		return "", false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	value, ok := b.advice[key]
+	return value, ok
+}
+
+func (b *metaBudget) rememberAdvice(key, result string) {
+	if b == nil || key == "" || result == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.advice[key] = result
+}
+
+// wrap decorates a handler with the budget and the advice cache. The returned
+// handler reports an exhausted budget as a normal result (never as an error):
+// the model must be able to read the message and act on the target.
+func (b *metaBudget) wrap(name string, args json.RawMessage, next ExecutorHandler) ExecutorHandler {
+	if b == nil || next == nil {
+		return next
+	}
+	if _, tracked := metaFlowTools[name]; !tracked {
+		if _, capped := b.limits[name]; !capped {
+			return next
+		}
+	}
+	exhausted := func(limit metaLimit) string {
+		if limit.scope == "flow" {
+			return fmt.Sprintf("Meta budget exhausted for the flow (%d/%d meta calls). Act on the target: "+
+				"run a command, read a file, test a credential, and reuse the advice, memory and guides you already have.",
+				limit.count, limit.limit)
+		}
+		return fmt.Sprintf("Meta budget exhausted for %s (%d/%d calls). Act on the target instead of "+
+			"expanding the meta analysis.", limit.scope, limit.count, limit.limit)
+	}
+	if name == AdviceToolName {
+		key := adviceKey(args)
+		return func(ctx context.Context, called string, callArgs json.RawMessage) (string, error) {
+			if cached, ok := b.cachedAdvice(key); ok {
+				return cached + "\n\n[advice reused: identical technical payload, no new call]", nil
+			}
+			if limit, over := b.overLimit(name); over {
+				return exhausted(limit), nil
+			}
+			result, err := next(ctx, called, callArgs)
+			if err == nil {
+				b.rememberAdvice(key, result)
+			}
+			return result, err
+		}
+	}
+	return func(ctx context.Context, called string, callArgs json.RawMessage) (string, error) {
+		if limit, over := b.overLimit(name); over {
+			return exhausted(limit), nil
+		}
+		return next(ctx, called, callArgs)
+	}
+}

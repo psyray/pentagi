@@ -180,6 +180,23 @@ PentAGI uses the collection named `langchain`. Ownership and association are rep
 
 The knowledge query API excludes `doc_type = 'memory'` from user-managed knowledge listings/searches. GraphQL and REST flow-deletion paths issue an explicit best-effort deletion of memory rows (`DeleteFlowMemoryDocuments`); this is application behavior, not a database trigger or foreign-key cascade. The knowledge migration intentionally does not drop the LangChain tables on downgrade because they may contain production data managed by the vector store.
 
+Migration `20261103_120000_knowledge_search_indexes.sql` codifies the search indexes: the legacy `embedding` column is an untyped `vector`, so the valid HNSW index is the expression index `(embedding::vector(1024))` (the production database carries the same expression, and the generic index name is left `INVALID` and dropped), plus expression indexes on `cmetadata->>'user_id'`, `cmetadata->>'content_hash'` and `(doc_type, user_id)`. The lexical GIN index is deferred to the hybrid-search lot, when a reader exists. The server reads `KNOWLEDGE_SHARED_SEARCH` to decide whether agent searches and duplicate lookups span every user or only the caller; see `docs/config.md`.
+
+#### Skills, references and engagements
+
+Skills do not live in `langchain_pg_embedding`. The migration `20261104_120000_knowledge_skills.sql` adds:
+
+| Table | Purpose |
+|---|---|
+| `knowledge_documents` | skill, reference or engagement parent: slug, title, description, body, status, visibility, tags, metadata, version |
+| `knowledge_document_versions` | one row per imported version: title, description, body, hash, status, visibility, tags, metadata and actor (migration `20261104130000_knowledge_versions.sql`) |
+| `knowledge_chunks` | chunk body, `vector(1024)` embedding, generated `tsvector` for lexical search, HNSW and GIN indexes |
+| `knowledge_files` | attachment metadata, with the bytes addressed through the user resources blob hash |
+| `knowledge_packs` / `knowledge_pack_items` | optional document grouping |
+| `knowledge_events` | import, update, delete, publication and merge audit (retrieval events are not recorded yet) |
+
+The store, import and hybrid search implementation is in `backend/pkg/skills`; the REST surface and the operator-facing documentation are in `docs/skills.md`.
+
 ### Enums
 
 PostgreSQL enums are migrated explicitly and generated as Go string types in `models.go`. Current values:

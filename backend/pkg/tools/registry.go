@@ -40,6 +40,11 @@ const (
 	StoreAnswerToolName        = "store_answer"
 	SearchCodeToolName         = "search_code"
 	StoreCodeToolName          = "store_code"
+	ListSkillsToolName         = "list_skills"
+	SearchSkillsToolName       = "search_skills"
+	ReadSkillToolName          = "read_skill"
+	MaterializeSkillToolName   = "materialize_skill"
+	SearchEngagementsToolName  = "search_engagements"
 	GraphitiSearchToolName     = "graphiti_search"
 	SearchExploitChainToolName = "search_exploit_chain"
 	ReportResultToolName       = "report_result"
@@ -128,6 +133,11 @@ var toolsTypeMapping = map[string]ToolType{
 	StoreAnswerToolName:        StoreVectorDbToolType,
 	SearchCodeToolName:         SearchVectorDbToolType,
 	StoreCodeToolName:          StoreVectorDbToolType,
+	ListSkillsToolName:         SearchVectorDbToolType,
+	SearchSkillsToolName:       SearchVectorDbToolType,
+	ReadSkillToolName:          SearchVectorDbToolType,
+	MaterializeSkillToolName:   EnvironmentToolType,
+	SearchEngagementsToolName:  SearchVectorDbToolType,
 	GraphitiSearchToolName:     SearchVectorDbToolType,
 	SearchExploitChainToolName: SearchVectorDbToolType,
 	ReportResultToolName:       StoreAgentResultToolType,
@@ -347,6 +357,43 @@ var registryDefinitions = map[string]llms.FunctionDefinition{
 			"Anonymize all sensitive data (IPs, domains, credentials, API keys) using descriptive placeholders",
 		Parameters: reflector.Reflect(&StoreCodeAction{}),
 	},
+	ListSkillsToolName: {
+		Name: ListSkillsToolName,
+		Description: "List the reusable skills and references available to this engagement, or search them when a query is supplied. " +
+			"A skill is a curated procedure with a trigger description, optional attachments and a verification path; a reference is imported documentation. " +
+			"Call this before planning a technique so you know what already exists. Returns short cards, never whole documents.",
+		Parameters: reflector.Reflect(&ListSkillsAction{}),
+	},
+	SearchSkillsToolName: {
+		Name: SearchSkillsToolName,
+		Description: "Search skills and references with a hybrid semantic and lexical query. Use it when you know the technology, vulnerability class or CVE " +
+			"and need the matching procedure. Returns ranked cards with an excerpt and a read_skill hint; it never returns the whole body. " +
+			"Each card shows its cosine similarity to the query: above 0.60 is a strong match on this corpus, below 0.45 is weak, and a keyword match without similarity only shares a term. " +
+			"A 'Corpus coverage' note lists the query terms that no visible document mentions: when it appears, the catalogue has no procedure for that technology, so act on the target instead of reading the cards.",
+		Parameters: reflector.Reflect(&SearchSkillsAction{}),
+	},
+	ReadSkillToolName: {
+		Name: ReadSkillToolName,
+		Description: "Read one skill or reference by an exact slug taken from list_skills, search_skills or the AVAILABLE SKILLS catalogue, copied verbatim (including a truncated tail). " +
+			"Pass section to load only one markdown heading, which keeps long documents out of the context. Attachments are listed but not copied.",
+		Parameters: reflector.Reflect(&ReadSkillAction{}),
+	},
+	MaterializeSkillToolName: {
+		Name: MaterializeSkillToolName,
+		Description: "Copy the attachments of one skill into the flow working directory, under /work/skills/<slug>/, so you can run the provided scripts, " +
+			"wordlists or templates instead of rewriting them. The slug is an exact identifier copied verbatim from list_skills, search_skills or the AVAILABLE SKILLS catalogue, including a truncated tail. " +
+			"The skill body is written next to them as SKILL.md. " +
+			"Files that already exist are kept unless overwrite is true. Materialize only what you need: the files stay available for the rest of the flow.",
+		Parameters: reflector.Reflect(&MaterializeSkillAction{}),
+	},
+	SearchEngagementsToolName: {
+		Name: SearchEngagementsToolName,
+		Description: "Search past engagements (anonymised write-ups of completed assessments) whose service fingerprint matches the target in front of you. " +
+			"Pass the ports and services the scan already showed, the operating system if known, and optionally the platform or a theme tag. " +
+			"The score rewards a shared service fingerprint over a shared platform or tag; documents with no criterion match are dropped. " +
+			"Returns short cards, never whole write-ups: use read_skill(slug=\"...\") to load the procedure that worked.",
+		Parameters: reflector.Reflect(&SearchEngagementsAction{}),
+	},
 	GraphitiSearchToolName: {
 		Name: GraphitiSearchToolName,
 		Description: "Search the Graphiti temporal knowledge graph for historical penetration testing context, " +
@@ -420,7 +467,7 @@ var registryDefinitions = map[string]llms.FunctionDefinition{
 	},
 	FinalyToolName: {
 		Name:        FinalyToolName,
-		Description: "If you need to finish the task with success or failure, use this tool",
+		Description: "Finish the CURRENT SUBTASK (the current agent chain) with success or failure. This does not finish the whole task or flow: the harness then starts the next planned subtask.",
 		Parameters:  reflector.Reflect(&Done{}),
 	},
 	GetFlowStatusToolName: {
@@ -474,14 +521,15 @@ func getMessageType(name string) database.MsglogType {
 	switch name {
 	case TerminalToolName:
 		return database.MsglogTypeTerminal
-	case FileToolName:
+	case FileToolName, MaterializeSkillToolName:
 		return database.MsglogTypeFile
 	case BrowserToolName:
 		return database.MsglogTypeBrowser
 	case MemoristToolName, SearchToolName, GoogleToolName, DuckDuckGoToolName, TavilyToolName, FirecrawlToolName,
 		TraversaalToolName, PerplexityToolName, SearxngToolName, SploitusToolName, WebSearchToolName,
 		SearchGuideToolName, SearchAnswerToolName, SearchCodeToolName, SearchInMemoryToolName, GraphitiSearchToolName,
-		SearchExploitChainToolName:
+		SearchExploitChainToolName,
+		ListSkillsToolName, SearchSkillsToolName, ReadSkillToolName, SearchEngagementsToolName:
 		return database.MsglogTypeSearch
 	case AdviceToolName:
 		return database.MsglogTypeAdvice

@@ -157,6 +157,8 @@ type customExecutor struct {
 	handlers    map[string]ExecutorHandler
 	barriers    map[string]struct{}
 	summarizer  SummarizeHandler
+	surfacer    skillSurfacing
+	metaBudget  *metaBudget
 }
 
 func (ce *customExecutor) Tools() []llms.Tool {
@@ -300,6 +302,10 @@ func (ce *customExecutor) Execute(
 		return fmt.Sprintf("failed to unmarshal '%s' tool call arguments: %v: fix it", name, err), nil
 	}
 
+	if ce.metaBudget != nil {
+		handler = ce.metaBudget.wrap(name, obsName, args, handler)
+	}
+
 	toolType := GetToolType(name)
 	var obsWrapper observationWrapper
 
@@ -378,6 +384,7 @@ func (ce *customExecutor) Execute(
 		}
 
 		result = ce.surfaceDetectedChains(name, rawResult, result)
+		result = ce.applySkillSurfacing(ctx, name, result)
 
 		durationDelta := time.Since(startTime).Seconds()
 		if err := ce.tclp.UpdateLogSuccess(persistCtx, tcID, result, durationDelta); err != nil {

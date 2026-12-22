@@ -10,6 +10,7 @@ import (
 	"pentagi/pkg/providers"
 	"pentagi/pkg/server/auth"
 	"pentagi/pkg/server/update"
+	"pentagi/pkg/skills"
 	"pentagi/pkg/templates"
 	"pentagi/pkg/timezone"
 
@@ -32,6 +33,7 @@ type Resolver struct {
 	ReportsCtrl     controller.ReportController
 	Subscriptions   subscriptions.SubscriptionsController
 	Knowledge       knowledge.KnowledgeStore
+	SkillStore      *skills.Store
 	Replacer        anonymizer.Replacer
 	Updates         *update.Service
 	Timezones       *timezone.Catalog

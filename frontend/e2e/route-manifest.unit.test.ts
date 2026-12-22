@@ -28,12 +28,16 @@ const EXCLUDED: Record<string, string> = {
     '/settings': 'redirects to /settings/account',
     '/settings/account': 'needs an account cassette + visual baseline before joining the sweep',
     '/settings/report-templates': 'settings CRUD page; unit-covered by settings-report-templates.test.tsx',
+    '/skills': 'new skills surface; unit-covered, no e2e cassette or visual baseline yet',
+    '/skills/new': 'create form; no stable list/detail ready-state to sweep',
     '/templates/new': 'create-mode variant of the template detail page',
 };
 
 /** Route builders are functions, so the static walk below cannot see them. */
 const DYNAMIC_ROUTES: Record<string, string> = {
     flow: 'manifest entry (routes.flow("5"))',
+    flowAutomation:
+        'same /flows/:flowId page as flow (deep link to an Automation subtask); covered by the flow manifest entry',
     flowReport: 'not swept: needs a finished-flow report cassette',
     flowReportDocument: 'not swept: report document page; unit-covered by the report-outline tests',
     knowledge: 'specs/crud/knowledges.spec.ts — detail page after create',
@@ -42,6 +46,7 @@ const DYNAMIC_ROUTES: Record<string, string> = {
     'settings.newProvider': 'specs/settings/providers.spec.ts — opened from the empty state',
     'settings.prompt': 'specs/settings/prompt-detail.spec.ts',
     'settings.provider': 'not swept: provider form; unit-covered by settings-provider.test.tsx',
+    skill: 'unit-covered by src/pages/skills; no e2e cassette yet',
     template: 'specs/crud/template-detail.spec.ts',
 };
 
