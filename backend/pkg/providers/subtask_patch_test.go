@@ -669,3 +669,22 @@ func TestSubtaskPatch_ApplySubtaskOperations_ResolvesPredictedNewIDs(t *testing.
 	assert.Equal(t, []int64{7343}, got[2].DependsOn)
 	assert.Equal(t, []int64{7344}, got[3].DependsOn)
 }
+
+func TestSubtaskPatch_ApplySubtaskOperations_ResolvesPredictedNewIDs(t *testing.T) {
+	planned := subtaskPatchPlan(7342)
+	patch := tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
+		{Op: tools.SubtaskOpModify, ID: subtaskPatchID(7342), Title: "payload"},
+		{Op: tools.SubtaskOpAdd, AfterID: subtaskPatchID(7342), DependsOn: []int64{7342}, Title: "foothold", Description: "d"},
+		{Op: tools.SubtaskOpAdd, AfterID: subtaskPatchID(7343), DependsOn: []int64{7343}, Title: "root", Description: "d"},
+		{Op: tools.SubtaskOpAdd, AfterID: subtaskPatchID(7344), DependsOn: []int64{7344}, Title: "verify", Description: "d"},
+	}}
+
+	got, err := applySubtaskOperations(planned, patch, false, 7343, subtaskPatchLogger())
+	require.NoError(t, err)
+	require.Len(t, got, 4)
+	assert.Equal(t, []int64{7342, 7343, 7344, 7345}, []int64{got[0].ID, got[1].ID, got[2].ID, got[3].ID})
+	assert.Equal(t, []string{"payload", "foothold", "root", "verify"}, []string{got[0].Title, got[1].Title, got[2].Title, got[3].Title})
+	assert.Equal(t, []int64{7342}, got[1].DependsOn)
+	assert.Equal(t, []int64{7343}, got[2].DependsOn)
+	assert.Equal(t, []int64{7344}, got[3].DependsOn)
+}
