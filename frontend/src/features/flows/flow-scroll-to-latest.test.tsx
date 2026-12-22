@@ -2,6 +2,7 @@ import { ApolloClient, ApolloLink, InMemoryCache, Observable } from '@apollo/cli
 import { ApolloProvider } from '@apollo/client/react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -81,7 +82,9 @@ const renderWithFlow = (state: Record<string, unknown>, ui: React.ReactElement) 
 
     return render(
         <ApolloProvider client={client}>
-            <TooltipProvider>{ui}</TooltipProvider>
+            <MemoryRouter>
+                <TooltipProvider>{ui}</TooltipProvider>
+            </MemoryRouter>
         </ApolloProvider>,
     );
 };
