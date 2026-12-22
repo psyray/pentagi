@@ -72,7 +72,7 @@ func newBareGraphql(t *testing.T) *GraphqlService {
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
 
 	return NewGraphqlService(
-		database.New(noRowsDBTX{db: sqlDB}), &config.Config{}, "", nil, nil, nil, nil, nil, nil, nil, nil, nil,
+		database.New(noRowsDBTX{db: sqlDB}), &config.Config{}, "", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 	)
 }
 

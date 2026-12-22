@@ -848,14 +848,14 @@ func toolsAgentExecutorCases() ([]toolsAgentExecutorCase, func(ExecutorHandler) 
 				}, without))
 			},
 			tools: map[string]string{
-				"enricher_result": "EnricherResult", "terminal": "", "file": "",
-				"search_in_memory": "", "graphiti_search": "", "browser": "",
+				"enricher_result":  "EnricherResult",
+				"search_in_memory": "", "graphiti_search": "",
 			},
-			optional: []string{"search_in_memory", "graphiti_search", "browser"},
+			optional: []string{"search_in_memory", "graphiti_search"},
 			barriers: []string{"enricher_result"},
 			required: []string{"EnricherResult"},
-			sandbox:  true,
-			task:     task, subtask: subtask,
+			task:     task,
+			subtask:  subtask,
 		},
 		{
 			factory: "GetReporterExecutor",

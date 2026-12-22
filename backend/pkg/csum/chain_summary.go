@@ -50,6 +50,12 @@ type SummarizerConfig struct {
 	MaxQASections  int
 	MaxQABytes     int
 	KeepQASections int
+
+	// SkipWhenWithinBudget leaves a chain untouched when every configured size
+	// and count limit already holds. When the limits are exceeded, the QA
+	// strategy collapses the oldest sections in one batch before any per-section
+	// summarization runs.
+	SkipWhenWithinBudget bool
 }
 
 // SummarizeHandler is an alias, not a defined type, so that a tools.SummarizeHandler passes as
@@ -121,6 +127,18 @@ func (s *summarizer) SummarizeChain(
 	// Each function modifies the ast directly
 	cfg := s.config
 
+	if cfg.SkipWhenWithinBudget {
+		if chainWithinSummaryBudget(ast, cfg) {
+			return chain, nil
+		}
+
+		err = summarizeAdaptive(ctx, ast, handler, cfg, tcIDTemplate)
+		if err != nil {
+			return chain, err
+		}
+		return ast.Messages(), nil
+	}
+
 	// 0. All sections except last N should have exactly one Completion body pair
 	err = summarizeSections(ctx, ast, handler, cfg.KeepQASections, tcIDTemplate)
 	if err != nil {
@@ -149,6 +167,90 @@ func (s *summarizer) SummarizeChain(
 	}
 
 	return ast.Messages(), nil
+}
+
+// summarizeAdaptive compacts a chain that outgrew its budget with the fewest
+// summarizer calls: it rotates the active section, then lets the QA strategy
+// collapse the oldest sections in one batch, and only falls back to collapsing
+// each older section on its own when the chain is still over budget.
+func summarizeAdaptive(
+	ctx context.Context,
+	ast *cast.ChainAST,
+	handler SummarizeHandler,
+	cfg SummarizerConfig,
+	tcIDTemplate string,
+) error {
+	if cfg.PreserveLast {
+		percent := lastSectionReservePercentage
+		lastSectionIndexLeft := len(ast.Sections) - 1
+		lastSectionIndexRight := len(ast.Sections) - cfg.KeepQASections
+		for sdx := lastSectionIndexLeft; sdx >= lastSectionIndexRight && sdx >= 0; sdx-- {
+			if err := summarizeLastSection(ctx, ast, handler, sdx, cfg.LastSecBytes, cfg.MaxBPBytes, percent, tcIDTemplate); err != nil {
+				return fmt.Errorf("failed to summarize last section %d: %w", sdx, err)
+			}
+		}
+	}
+
+	if chainWithinSummaryBudget(ast, cfg) {
+		return nil
+	}
+
+	if cfg.UseQA {
+		if err := summarizeQAPairs(ctx, ast, handler, cfg.KeepQASections, cfg.MaxQASections, cfg.MaxQABytes, cfg.SummHumanInQA, tcIDTemplate); err != nil {
+			return fmt.Errorf("failed to summarize QA pairs: %w", err)
+		}
+		if !exceedsQASectionLimits(ast, cfg.MaxQASections, cfg.MaxQABytes) {
+			return nil
+		}
+		if len(ast.Sections) > cfg.MaxQASections {
+			return nil
+		}
+	}
+
+	if err := summarizeSections(ctx, ast, handler, cfg.KeepQASections, tcIDTemplate); err != nil {
+		return fmt.Errorf("failed to summarize sections: %w", err)
+	}
+
+	return nil
+}
+
+// chainWithinSummaryBudget reports whether the chain already fits every limit
+// the configured strategies would enforce.
+func chainWithinSummaryBudget(ast *cast.ChainAST, cfg SummarizerConfig) bool {
+	if cfg.UseQA && exceedsQASectionLimits(ast, cfg.MaxQASections, cfg.MaxQABytes) {
+		return false
+	}
+
+	if cfg.PreserveLast && exceedsLastSectionLimits(ast, cfg) {
+		return false
+	}
+
+	return true
+}
+
+func exceedsLastSectionLimits(ast *cast.ChainAST, cfg SummarizerConfig) bool {
+	if len(ast.Sections) == 0 {
+		return false
+	}
+
+	left := len(ast.Sections) - 1
+	right := max(len(ast.Sections)-cfg.KeepQASections, 0)
+	for sdx := left; sdx >= right; sdx-- {
+		section := ast.Sections[sdx]
+		if section.Size() > cfg.LastSecBytes {
+			return true
+		}
+		for i, pair := range section.Body {
+			if i == len(section.Body)-1 {
+				continue
+			}
+			if pair.Size() > cfg.MaxBPBytes && !containsSummarizedContent(pair) {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 // summarizeSections ensures all sections except the last N ones consist of a header

@@ -238,7 +238,7 @@ func TestSubtaskPatch_ApplySubtaskOperations_ProducesThePlanThePatchDescribes(t 
 			name:    "a modify with no field at all is refused",
 			planned: subtaskPatchPlan(1),
 			ops:     []tools.SubtaskOperation{{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1)}},
-			wantErr: "operation 0: modify operation requires at least one field to change (title, description, type, evidence or budget_seconds)",
+			wantErr: "operation 0: modify operation requires at least one field to change (title, description, type, evidence, budget_seconds, depends_on or parallel_group)",
 		},
 		{
 			// Prod flow 128 sent budget-only modifications: Validate already accepts
@@ -270,7 +270,7 @@ func TestSubtaskPatch_ApplySubtaskOperations_ProducesThePlanThePatchDescribes(t 
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := applySubtaskOperations(tt.planned, tools.SubtaskPatch{Operations: tt.ops}, subtaskPatchLogger())
+			got, err := applySubtaskOperations(tt.planned, tools.SubtaskPatch{Operations: tt.ops}, false, 0, subtaskPatchLogger())
 
 			if tt.wantErr != "" {
 				assert.EqualError(t, err, tt.wantErr)
@@ -552,7 +552,7 @@ func TestSubtaskPatch_FixSubtaskPatch_RepairsWhatTheModelGotWrong(t *testing.T) 
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, fixSubtaskPatch(tt.planned, tt.patch))
+			assert.Equal(t, tt.expected, fixSubtaskPatch(tt.planned, tt.patch, 0))
 		})
 	}
 }
@@ -582,7 +582,7 @@ func TestSubtaskPatch_ApplySubtaskOperations_KeepsPlanningMetadata(t *testing.T)
 	t.Run("a title-only modify keeps the metadata", func(t *testing.T) {
 		got, err := applySubtaskOperations(planned, tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
 			{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1), Title: "Recon 2"},
-		}}, subtaskPatchLogger())
+		}}, false, 0, subtaskPatchLogger())
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Equal(t, "recon", got[0].Type)
@@ -593,7 +593,7 @@ func TestSubtaskPatch_ApplySubtaskOperations_KeepsPlanningMetadata(t *testing.T)
 	t.Run("a metadata-only modify replaces only the given fields", func(t *testing.T) {
 		got, err := applySubtaskOperations(planned, tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
 			{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1), Type: "verification", BudgetSeconds: 1200},
-		}}, subtaskPatchLogger())
+		}}, false, 0, subtaskPatchLogger())
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Equal(t, "verification", got[0].Type)
@@ -604,7 +604,7 @@ func TestSubtaskPatch_ApplySubtaskOperations_KeepsPlanningMetadata(t *testing.T)
 	t.Run("the none sentinel clears only the type", func(t *testing.T) {
 		got, err := applySubtaskOperations(planned, tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
 			{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1), Title: "Recon 2", Type: tools.SubtaskMetadataNone},
-		}}, subtaskPatchLogger())
+		}}, false, 0, subtaskPatchLogger())
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Empty(t, got[0].Type)
@@ -616,11 +616,56 @@ func TestSubtaskPatch_ApplySubtaskOperations_KeepsPlanningMetadata(t *testing.T)
 		got, err := applySubtaskOperations(nil, tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
 			{Op: tools.SubtaskOpAdd, Title: "Exploit", Description: "get a shell", Type: "exploitation",
 				Evidence: tools.Strings{"injection-evidence"}, BudgetSeconds: 300},
-		}}, subtaskPatchLogger())
+		}}, false, 0, subtaskPatchLogger())
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Equal(t, "exploitation", got[0].Type)
 		assert.Equal(t, tools.Strings{"injection-evidence"}, got[0].Evidence)
 		assert.Equal(t, tools.Int64(300), got[0].BudgetSeconds)
 	})
+
+	t.Run("the none sentinel on an add is stored as unset", func(t *testing.T) {
+		got, err := applySubtaskOperations(nil, tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
+			{Op: tools.SubtaskOpAdd, Title: "Report", Description: "write it up",
+				Type: tools.SubtaskMetadataNone, ParallelGroup: tools.SubtaskMetadataNone},
+		}}, false, 0, subtaskPatchLogger())
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Empty(t, got[0].Type)
+		assert.Empty(t, got[0].ParallelGroup)
+	})
+
+	t.Run("a persisted none sentinel is not carried back into the plan", func(t *testing.T) {
+		legacy := []database.Subtask{{
+			ID: 1, Title: "Report", Description: "write it up",
+			Type:          database.StringToNullString(tools.SubtaskMetadataNone),
+			ParallelGroup: database.StringToNullString(tools.SubtaskMetadataNone),
+		}}
+		got, err := applySubtaskOperations(legacy, tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
+			{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1), Title: "Report 2"},
+		}}, false, 0, subtaskPatchLogger())
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Empty(t, got[0].Type)
+		assert.Empty(t, got[0].ParallelGroup)
+	})
+}
+
+func TestSubtaskPatch_ApplySubtaskOperations_ResolvesPredictedNewIDs(t *testing.T) {
+	planned := subtaskPatchPlan(7342)
+	patch := tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
+		{Op: tools.SubtaskOpModify, ID: subtaskPatchID(7342), Title: "payload"},
+		{Op: tools.SubtaskOpAdd, AfterID: subtaskPatchID(7342), DependsOn: []int64{7342}, Title: "foothold", Description: "d"},
+		{Op: tools.SubtaskOpAdd, AfterID: subtaskPatchID(7343), DependsOn: []int64{7343}, Title: "root", Description: "d"},
+		{Op: tools.SubtaskOpAdd, AfterID: subtaskPatchID(7344), DependsOn: []int64{7344}, Title: "verify", Description: "d"},
+	}}
+
+	got, err := applySubtaskOperations(planned, patch, false, 7343, subtaskPatchLogger())
+	require.NoError(t, err)
+	require.Len(t, got, 4)
+	assert.Equal(t, []int64{7342, 7343, 7344, 7345}, []int64{got[0].ID, got[1].ID, got[2].ID, got[3].ID})
+	assert.Equal(t, []string{"payload", "foothold", "root", "verify"}, []string{got[0].Title, got[1].Title, got[2].Title, got[3].Title})
+	assert.Equal(t, []int64{7342}, got[1].DependsOn)
+	assert.Equal(t, []int64{7343}, got[2].DependsOn)
+	assert.Equal(t, []int64{7344}, got[3].DependsOn)
 }

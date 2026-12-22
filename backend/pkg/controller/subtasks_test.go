@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
@@ -34,6 +35,151 @@ func subtaskTitles(subtasks []database.Subtask, status database.SubtaskStatus) [
 	return titles
 }
 
+func TestSubtasks_GenerateSubtasks_ResolvesPositionDependencies(t *testing.T) {
+	var old, mid int64 = 7300, 7301
+	q := &generatorFakeQuerier{nextSubtaskID: old}
+	plan := []tools.SubtaskInfo{
+		{Title: "step 1", Description: "do it"},
+		{Title: "step 2", Description: "do it", DependsOn: []int64{1}},
+		{Title: "step 3", Description: "do it", DependsOn: []int64{2, 99}},
+	}
+	stc := NewSubtaskController(&TaskContext{
+		TaskID:      5,
+		FlowContext: FlowContext{DB: q, Provider: generatorFakeProvider{plan: plan}},
+	})
+
+	require.NoError(t, stc.GenerateSubtasks(context.Background()))
+	require.Len(t, q.subtasks, 3)
+	assert.Equal(t, []int64{old}, q.subtasks[1].DependsOn, "position 1 becomes the first real ID")
+	assert.Equal(t, []int64{mid}, q.subtasks[2].DependsOn, "position 2 becomes the second real ID; 99 is dropped")
+}
+
+func TestSubtasks_RefineSubtasks_RemapsDependenciesToRecreatedIDs(t *testing.T) {
+	q := &generatorFakeQuerier{subtasks: []database.Subtask{
+		{ID: 9, Status: database.SubtaskStatusFinished, Title: "done"},
+		{ID: 10, Status: database.SubtaskStatusCreated, Title: "next"},
+	}}
+	provider := generatorFakeProvider{refinedPatches: []tools.SubtaskInfoPatch{
+		{ID: 10, SubtaskInfo: tools.SubtaskInfo{Title: "next updated", Description: "do it", DependsOn: []int64{9}}},
+		{ID: 0, SubtaskInfo: tools.SubtaskInfo{Title: "after next", Description: "do it", DependsOn: []int64{10, 999}}},
+	}}
+	stc := NewSubtaskController(&TaskContext{
+		TaskID:      5,
+		FlowContext: FlowContext{DB: q, Provider: provider},
+	})
+
+	require.NoError(t, stc.RefineSubtasks(context.Background()))
+	require.Len(t, q.subtasks, 3)
+	var kept, added database.Subtask
+	for _, st := range q.subtasks {
+		switch {
+		case st.ID == 10:
+			kept = st
+		case st.Status == database.SubtaskStatusCreated && st.ID != 10:
+			added = st
+		}
+	}
+	assert.Equal(t, "next updated", kept.Title, "existing created subtask keeps its ID and is updated in place")
+	assert.Equal(t, []int64{9}, kept.DependsOn, "finished dependency stays valid")
+	assert.Equal(t, []int64{10}, added.DependsOn, "old id 10 remains valid; 999 is dropped")
+}
+
+func TestSubtasks_RefineSubtasks_MapsPredictedIDsToRealNewIDs(t *testing.T) {
+	q := &generatorFakeQuerier{
+		nextSubtaskID: 8000,
+		subtasks: []database.Subtask{
+			{ID: 7341, Status: database.SubtaskStatusFinished, Title: "enum"},
+			{ID: 7342, Status: database.SubtaskStatusCreated, Title: "payload"},
+		},
+	}
+	provider := generatorFakeProvider{refinedPatches: []tools.SubtaskInfoPatch{
+		{ID: 7342, SubtaskInfo: tools.SubtaskInfo{Title: "payload", Description: "d"}},
+		{ID: 7343, SubtaskInfo: tools.SubtaskInfo{Title: "foothold", Description: "d", DependsOn: []int64{7342}}},
+		{ID: 7344, SubtaskInfo: tools.SubtaskInfo{Title: "root", Description: "d", DependsOn: []int64{7343}}},
+		{ID: 7345, SubtaskInfo: tools.SubtaskInfo{Title: "verify", Description: "d", DependsOn: []int64{7344}}},
+	}}
+	stc := NewSubtaskController(&TaskContext{
+		TaskID:      5,
+		FlowContext: FlowContext{DB: q, Provider: provider},
+	})
+
+	require.NoError(t, stc.RefineSubtasks(context.Background()))
+	byTitle := map[string]database.Subtask{}
+	for _, st := range q.subtasks {
+		byTitle[st.Title] = st
+	}
+	assert.Equal(t, int64(7342), byTitle["payload"].ID, "existing subtask keeps its ID")
+	assert.Equal(t, []int64{7342}, byTitle["foothold"].DependsOn)
+	assert.Equal(t, []int64{byTitle["foothold"].ID}, byTitle["root"].DependsOn)
+	assert.Equal(t, []int64{byTitle["root"].ID}, byTitle["verify"].DependsOn)
+	assert.Equal(t, int64(8000), byTitle["foothold"].ID, "predicted id is mapped to the real created id")
+}
+
+func TestSubtasks_SelectReadySubtasks_RespectsDependenciesAndParallelGroups(t *testing.T) {
+	parallel := sql.NullString{String: "recon", Valid: true}
+	plan := []database.Subtask{
+		{ID: 1, Status: database.SubtaskStatusCreated, ParallelGroup: parallel},
+		{ID: 2, Status: database.SubtaskStatusCreated, ParallelGroup: parallel},
+		{ID: 3, Status: database.SubtaskStatusCreated, ParallelGroup: parallel, DependsOn: []int64{1}},
+		{ID: 4, Status: database.SubtaskStatusCreated},
+	}
+
+	chosen := selectReadySubtasks(plan, 4)
+	require.Len(t, chosen, 2, "only the dependency-free subtasks of the group are ready")
+	assert.Equal(t, int64(1), chosen[0].ID)
+	assert.Equal(t, int64(2), chosen[1].ID)
+
+	plan[0].Status = database.SubtaskStatusFinished
+	chosen = selectReadySubtasks(plan, 4)
+	require.Len(t, chosen, 2)
+	assert.Equal(t, int64(2), chosen[0].ID)
+	assert.Equal(t, int64(3), chosen[1].ID)
+
+	noGroup := []database.Subtask{
+		{ID: 10, Status: database.SubtaskStatusCreated},
+		{ID: 11, Status: database.SubtaskStatusCreated},
+	}
+	chosen = selectReadySubtasks(noGroup, 4)
+	require.Len(t, chosen, 1, "a subtask without a parallel group stays sequential")
+	assert.Equal(t, int64(10), chosen[0].ID)
+
+	failedDep := []database.Subtask{
+		{ID: 20, Status: database.SubtaskStatusFailed},
+		{ID: 21, Status: database.SubtaskStatusCreated, DependsOn: []int64{20}},
+	}
+	chosen = selectReadySubtasks(failedDep, 4)
+	require.Len(t, chosen, 1, "a failed dependency does not deadlock the next subtask")
+	assert.Equal(t, int64(21), chosen[0].ID)
+
+	blocked := []database.Subtask{
+		{ID: 30, Status: database.SubtaskStatusWaiting},
+		{ID: 31, Status: database.SubtaskStatusCreated, DependsOn: []int64{30}},
+	}
+	chosen = selectReadySubtasks(blocked, 4)
+	require.Len(t, chosen, 1, "an unresolved dependency falls back to the first planned subtask")
+	assert.Equal(t, int64(30), chosen[0].ID)
+}
+
+func TestSubtasks_SelectReadySubtasks_FillsFreeSlotsFromOtherParallelGroups(t *testing.T) {
+	g1 := sql.NullString{String: "g1", Valid: true}
+	g2 := sql.NullString{String: "g2", Valid: true}
+	plan := []database.Subtask{
+		{ID: 1, Status: database.SubtaskStatusCreated, ParallelGroup: g1},
+		{ID: 2, Status: database.SubtaskStatusCreated, ParallelGroup: g2},
+		{ID: 3, Status: database.SubtaskStatusCreated, ParallelGroup: g2},
+		{ID: 4, Status: database.SubtaskStatusCreated},
+	}
+
+	chosen := selectReadySubtasks(plan, 4)
+	require.Len(t, chosen, 3, "free slots are filled with ready parallel subtasks from other groups")
+	assert.Equal(t, int64(1), chosen[0].ID)
+	assert.Equal(t, int64(2), chosen[1].ID)
+	assert.Equal(t, int64(3), chosen[2].ID)
+	for _, st := range chosen {
+		assert.NotEqual(t, int64(4), st.ID, "a sequential subtask is never stolen into a parallel batch")
+	}
+}
+
 func TestSubtasks_GenerateSubtasks_WritesNoMoreThanTheCeiling(t *testing.T) {
 	q := &generatorFakeQuerier{}
 	flowCtx := &FlowContext{
@@ -56,9 +202,6 @@ func TestSubtasks_RefineSubtasks_LeavesTheRoomTheCeilingAllowsBesideWhatTheTaskH
 	for i := range 12 {
 		held = append(held, database.Subtask{ID: int64(i + 1), Status: database.SubtaskStatusFinished, Title: "done"})
 	}
-	held = append(held,
-		database.Subtask{ID: 13, Status: database.SubtaskStatusCreated, Title: "old plan"},
-		database.Subtask{ID: 14, Status: database.SubtaskStatusCreated, Title: "old plan"})
 	q := &generatorFakeQuerier{subtasks: held}
 	stc := NewSubtaskController(&TaskContext{
 		TaskID:      5,
@@ -69,6 +212,22 @@ func TestSubtasks_RefineSubtasks_LeavesTheRoomTheCeilingAllowsBesideWhatTheTaskH
 
 	assert.Equal(t, []string{"step 1", "step 2", "step 3"}, subtaskTitles(q.subtasks, database.SubtaskStatusCreated))
 	assert.Len(t, subtaskTitles(q.subtasks, database.SubtaskStatusFinished), 12)
+}
+
+func TestSubtasks_RefineSubtasks_SkipsTheModelWhenTheNextSubtaskIsAlreadyPlanned(t *testing.T) {
+	plan := []database.Subtask{
+		{ID: 1, Status: database.SubtaskStatusFinished, Title: "done"},
+		{ID: 2, Status: database.SubtaskStatusCreated, Title: "next step"},
+		{ID: 3, Status: database.SubtaskStatusCreated, Title: "later step"},
+	}
+	q := &generatorFakeQuerier{subtasks: plan}
+	stc := NewSubtaskController(&TaskContext{
+		TaskID:      5,
+		FlowContext: FlowContext{DB: q, Provider: generatorFakeProvider{refineErr: errors.New("refiner must not be called")}},
+	})
+
+	require.NoError(t, stc.RefineSubtasks(context.Background()))
+	assert.Equal(t, plan, q.subtasks, "the existing planned subtask is kept without a model call")
 }
 
 func TestSubtasks_GenerateSubtasks_RunsTheOriginalRequestForAnExplicitlyEmptyPlan(t *testing.T) {

@@ -1,24 +1,32 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { AppHeader, AppHeaderContent, AppHeaderTitle } from '@/components/layouts/app/app-header';
 import { Card, CardContent } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { FlowForm, type FlowFormValues } from '@/features/flows/flow-form';
+import { parseProjectFilter, UNGROUPED_PROJECT_FILTER } from '@/features/flows/projects/projects-filter';
 import { routes } from '@/lib/routes';
 import { useFlows } from '@/providers/flows-provider';
+import { useProjects } from '@/providers/projects-provider';
 import { useProviders } from '@/providers/providers-provider';
 import { useSystemSettings } from '@/providers/system-settings-provider';
 
 function NewFlow() {
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
 
     const { selectedProvider } = useProviders();
     const { createFlow, createFlowWithAssistant } = useFlows();
+    const { setFlowProjects } = useProjects();
     const { settings } = useSystemSettings();
 
     const [isLoading, setIsLoading] = useState(false);
     const [flowType, setFlowType] = useState<'assistant' | 'automation'>('automation');
+    const projectIds = useMemo(
+        () => parseProjectFilter(searchParams).filter((id) => id !== UNGROUPED_PROJECT_FILTER),
+        [searchParams],
+    );
 
     const shouldUseAgents = useMemo(() => {
         return settings?.assistantUseAgents ?? false;
@@ -36,6 +44,10 @@ function NewFlow() {
 
             if (!flowId) {
                 return false;
+            }
+
+            if (projectIds.length > 0) {
+                await setFlowProjects(String(flowId), projectIds);
             }
 
             navigate(routes.flow(flowId, { tab: flowType }));

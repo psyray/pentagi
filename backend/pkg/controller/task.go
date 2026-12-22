@@ -334,14 +334,27 @@ func (tw *taskWorker) PutInput(ctx context.Context, input string) error {
 		return fmt.Errorf("task is not waiting")
 	}
 
+	hasPending := false
 	for _, st := range tw.stc.ListSubtasks(ctx) {
-		if !st.IsCompleted() && st.IsWaiting() {
-			if err := st.PutInput(ctx, input); err != nil {
-				return fmt.Errorf("failed to put input to subtask %d: %w", st.GetSubtaskID(), err)
-			}
-
-			return nil
+		if st.IsCompleted() {
+			continue
 		}
+		hasPending = true
+		if !st.IsWaiting() {
+			continue
+		}
+		if err := st.PutInput(ctx, input); err != nil {
+			return fmt.Errorf("failed to put input to subtask %d: %w", st.GetSubtaskID(), err)
+		}
+		return nil
+	}
+
+	// The plan is exhausted: no subtask is left to receive the message. The
+	// note is still recorded, as upstream does, but warn that nothing will run
+	// it (flow 130 lost an instruction this way).
+	if !hasPending {
+		logrus.WithContext(ctx).WithField("task_id", tw.GetTaskID()).
+			Warn("task input recorded after the plan was exhausted; no subtask is left to run it")
 	}
 
 	// The run stopped between two subtasks, so no agent is asking: the message
@@ -360,28 +373,6 @@ func (tw *taskWorker) PutInput(ctx context.Context, input string) error {
 	return nil
 }
 
-func (tw *taskWorker) deliverNotes(ctx context.Context, st SubtaskWorker) error {
-	tw.mx.RLock()
-	notes := tw.notes
-	tw.mx.RUnlock()
-
-	if len(notes) == 0 {
-		return nil
-	}
-
-	err := tw.taskCtx.Provider.PutInputToAgentChain(ctx, st.GetMsgChainID(), strings.Join(notes, "\n\n"))
-	if err != nil {
-		return fmt.Errorf("failed to put input to subtask %d: %w", st.GetSubtaskID(), err)
-	}
-
-	tw.mx.Lock()
-	defer tw.mx.Unlock()
-
-	tw.notes = nil
-
-	return nil
-}
-
 const taskSteerQueueSize = 16
 
 // Steer delivers an operator message to the agent that is currently working.
@@ -395,12 +386,32 @@ func (tw *taskWorker) Steer(ctx context.Context, input string) error {
 		return fmt.Errorf("task %d has already completed", tw.GetTaskID())
 	}
 
+	var firstErr error
+	delivered := 0
 	for _, st := range tw.stc.ListSubtasks(ctx) {
 		if st.IsCompleted() || st.IsWaiting() {
 			continue
 		}
 
-		return st.Steer(ctx, input)
+		// With parallel workers, more than one subtask can be running at once:
+		// the steer is broadcast to all of them, not only to the first one.
+		if err := st.Steer(ctx, input); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			logrus.WithContext(ctx).WithError(err).WithFields(logrus.Fields{
+				"task_id":    tw.GetTaskID(),
+				"subtask_id": st.GetSubtaskID(),
+			}).Warn("failed to steer a running subtask")
+			continue
+		}
+		delivered++
+	}
+	if delivered > 0 {
+		return nil
+	}
+	if firstErr != nil {
+		return firstErr
 	}
 
 	if tw.IsWaiting() {
@@ -414,6 +425,30 @@ func (tw *taskWorker) Steer(ctx context.Context, input string) error {
 		return fmt.Errorf("steer queue for task %d is full", tw.GetTaskID())
 	}
 	tw.pendSteer = append(tw.pendSteer, input)
+
+	return nil
+}
+
+func (tw *taskWorker) deliverNotes(ctx context.Context, batch []SubtaskWorker) error {
+	tw.mx.RLock()
+	notes := tw.notes
+	tw.mx.RUnlock()
+
+	if len(notes) == 0 {
+		return nil
+	}
+
+	message := strings.Join(notes, "\n\n")
+	for _, st := range batch {
+		if err := tw.taskCtx.Provider.PutInputToAgentChain(ctx, st.GetMsgChainID(), message); err != nil {
+			return fmt.Errorf("failed to put input to subtask %d: %w", st.GetSubtaskID(), err)
+		}
+	}
+
+	tw.mx.Lock()
+	defer tw.mx.Unlock()
+
+	tw.notes = nil
 
 	return nil
 }
@@ -458,46 +493,92 @@ func (tw *taskWorker) warnUndeliveredSteers(ctx context.Context) {
 	}
 }
 
+func (tw *taskWorker) parallelSubtasksLimit() int {
+	cfg := tw.taskCtx.Config
+	if cfg == nil || !cfg.ParallelSubtasksEnabled {
+		return 1
+	}
+	if cfg.ParallelSubtasksMax > 1 {
+		return cfg.ParallelSubtasksMax
+	}
+
+	return 1
+}
+
+func (tw *taskWorker) runSubtaskBatch(ctx context.Context, batch []SubtaskWorker) error {
+	if len(batch) == 1 {
+		return batch[0].Run(ctx)
+	}
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, len(batch))
+	for _, st := range batch {
+		st := st
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := st.Run(ctx); err != nil {
+				errCh <- fmt.Errorf("subtask %d: %w", st.GetSubtaskID(), err)
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 func (tw *taskWorker) Run(ctx context.Context) error {
 	ctx = tools.PutAgentContext(ctx, database.MsgchainTypePrimaryAgent)
 
 	for len(tw.stc.ListSubtasks(ctx)) < providers.TasksNumberLimit+3 {
-		st, err := tw.stc.PopSubtask(ctx, tw)
+		batch, err := tw.stc.PopSubtaskGroup(ctx, tw, tw.parallelSubtasksLimit())
 		if err != nil {
 			tw.handleInterrupting(err)
 			return err
 		}
 
 		// empty queue for subtasks means that task is done
-		if st == nil {
+		if len(batch) == 0 {
 			break
 		}
 
-		if err := tw.deliverNotes(ctx, st); err != nil {
+		if err := tw.deliverNotes(ctx, batch); err != nil {
 			tw.handleInterrupting(err)
 			return err
 		}
 
 		for _, steer := range tw.drainPendingSteers() {
-			if err := st.Steer(ctx, steer); err != nil {
-				logrus.WithContext(ctx).WithError(err).WithFields(logrus.Fields{
-					"task_id":    tw.GetTaskID(),
-					"subtask_id": st.GetSubtaskID(),
-				}).Warn("failed to deliver queued steer to subtask")
+			for _, st := range batch {
+				if err := st.Steer(ctx, steer); err != nil {
+					logrus.WithContext(ctx).WithError(err).WithFields(logrus.Fields{
+						"task_id":    tw.GetTaskID(),
+						"subtask_id": st.GetSubtaskID(),
+					}).Warn("failed to deliver queued steer to subtask")
+				}
 			}
 		}
 
-		if err := st.Run(ctx); err != nil {
+		if err := tw.runSubtaskBatch(ctx, batch); err != nil {
 			tw.handleInterrupting(err)
 			return err
 		}
 
-		if undelivered := st.DrainSteers(); len(undelivered) > 0 {
-			tw.requeueSteers(ctx, undelivered)
-			logrus.WithContext(ctx).WithFields(logrus.Fields{
-				"task_id": tw.GetTaskID(),
-				"count":   len(undelivered),
-			}).Warn("subtask finished before delivering operator steers; re-queued for the next subtask")
+		for _, st := range batch {
+			if undelivered := st.DrainSteers(); len(undelivered) > 0 {
+				tw.requeueSteers(ctx, undelivered)
+				logrus.WithContext(ctx).WithFields(logrus.Fields{
+					"task_id":    tw.GetTaskID(),
+					"count":      len(undelivered),
+					"subtask_id": st.GetSubtaskID(),
+				}).Warn("subtask finished before delivering operator steers; re-queued for the next subtask")
+			}
 		}
 
 		// pass through if task is waiting from back status propagation

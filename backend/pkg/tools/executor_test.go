@@ -689,6 +689,9 @@ func TestExecutor_Execute_AnonymizesWhatEveryAgentStoresInMemory(t *testing.T) {
 			if err != nil {
 				t.Fatalf("building the executor: %v", err)
 			}
+			if _, ok := executor.(*customExecutor).handlers[TerminalToolName]; !ok {
+				t.Skip("this agent has no terminal tool since the enricher is memory-only")
+			}
 
 			args := mustJSON(map[string]any{
 				"input": "ip addr | grep " + secretHost, "cwd": "", "detach": false, "timeout": 0,

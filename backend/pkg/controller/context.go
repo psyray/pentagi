@@ -20,6 +20,8 @@ var ErrNothingToLoad = errors.New("nothing to load")
 type FlowContext struct {
 	DB database.Querier
 
+	Config *config.Config
+
 	UserID  int64
 	FlowID  int64
 	TraceID string

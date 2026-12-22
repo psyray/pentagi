@@ -31,6 +31,10 @@ vi.mock('@/providers/templates-provider', () => ({
     useTemplates: () => ({ templates: [] }),
 }));
 
+vi.mock('@/providers/projects-provider', () => ({
+    useProjects: () => ({ setFlowProjects: vi.fn(async () => true) }),
+}));
+
 vi.mock('@/providers/resources-provider', () => ({
     useResources: () => ({ resources: [] }),
 }));

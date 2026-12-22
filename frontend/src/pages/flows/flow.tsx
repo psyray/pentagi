@@ -7,6 +7,7 @@ import {
     Download,
     Ellipsis,
     ExternalLink,
+    FolderKanban,
     GitFork,
     GripVertical,
     NotepadText,
@@ -30,6 +31,7 @@ import {
 } from '@/components/shared/detail-navigation';
 import { ErrorState } from '@/components/shared/error-state';
 import { InlineEditInput, useInlineEdit } from '@/components/shared/inline-edit';
+import { ProjectBadge } from '@/components/shared/project-visuals';
 import { Badge } from '@/components/ui/badge';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
@@ -45,6 +47,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import FlowCentralTabs from '@/features/flows/flow-central-tabs';
 import FlowTabs from '@/features/flows/flow-tabs';
+import { FlowProjectsDialog } from '@/features/flows/projects/flow-projects-dialog';
 import { useFlowDetailNavigation } from '@/features/flows/use-flow-detail-navigation';
 import { RenameFlowDocument, ResultType, StatusType } from '@/graphql/types';
 import { useBreakpoint } from '@/hooks/use-breakpoint';
@@ -122,6 +125,7 @@ function Flow() {
     const [isFinishing, setIsFinishing] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+    const [isProjectsDialogOpen, setIsProjectsDialogOpen] = useState(false);
     const [renameFlowMutation, { loading: isRenameLoading }] = useMutation(RenameFlowDocument);
 
     useEffect(() => {
@@ -286,6 +290,20 @@ function Flow() {
                                         {flowTitle || 'Select a flow'}
                                     </BreadcrumbPage>
                                 )}
+                                {flow && (flow.projects ?? []).length > 0 && (
+                                    <div className="hidden shrink-0 items-center gap-1 sm:flex">
+                                        {(flow.projects ?? []).slice(0, 3).map((project) => (
+                                            <ProjectBadge
+                                                compact
+                                                key={project.id}
+                                                project={project}
+                                            />
+                                        ))}
+                                        {(flow.projects ?? []).length > 3 && (
+                                            <Badge variant="outline">+{(flow.projects ?? []).length - 3}</Badge>
+                                        )}
+                                    </div>
+                                )}
                             </BreadcrumbItem>
                         </BreadcrumbList>
                     </Breadcrumb>
@@ -370,6 +388,13 @@ function Flow() {
                             >
                                 <PencilLine className="size-3" />
                                 Rename
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                disabled={!flow}
+                                onClick={() => setIsProjectsDialogOpen(true)}
+                            >
+                                <FolderKanban />
+                                Projects...
                             </DropdownMenuItem>
                             {isFlowRunning && (
                                 <DropdownMenuItem
@@ -464,6 +489,10 @@ function Flow() {
                 isOpen={isDeleteDialogOpen}
                 itemName={flow?.title}
                 itemType="flow"
+            />
+            <FlowProjectsDialog
+                flow={isProjectsDialogOpen && flow ? flow : null}
+                onClose={() => setIsProjectsDialogOpen(false)}
             />
         </>
     );

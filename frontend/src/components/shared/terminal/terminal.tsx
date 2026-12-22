@@ -1,5 +1,7 @@
-import { useEffect, useImperativeHandle, useRef } from 'react';
+import { ArrowDown } from 'lucide-react';
+import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 
+import { Button } from '@/components/ui/button';
 import { useTheme } from '@/hooks/use-theme';
 import { cn } from '@/lib/utils';
 
@@ -25,12 +27,17 @@ function Terminal({
     searchValue,
 }: TerminalProps & { ref?: React.RefObject<null | TerminalRef> }) {
     const { theme } = useTheme();
-    const { clear, containerRef, isReady, scrollToBottom, searchAddon, write } = useXterm({ theme });
+    const { clear, containerRef, isAtBottom, isReady, scrollToBottom, searchAddon, write } = useXterm({ theme });
     const { findNext, findPrevious } = useTerminalSearch(searchAddon, isReady, searchValue, theme);
 
     const renderedLogsRef = useRef<string[]>([]);
+    const [unseenLines, setUnseenLines] = useState(0);
 
     useImperativeHandle(ref, () => ({ findNext, findPrevious }), [findNext, findPrevious]);
+
+    if (isAtBottom && unseenLines !== 0) {
+        setUnseenLines(0);
+    }
 
     useEffect(() => {
         if (!isReady) {
@@ -44,6 +51,8 @@ function Terminal({
                 clear();
                 renderedLogsRef.current = [];
             }
+
+            queueMicrotask(() => setUnseenLines(0));
 
             return;
         }
@@ -62,7 +71,12 @@ function Terminal({
 
                 if (batch) {
                     write(batch + '\r\n');
-                    scrollToBottom();
+
+                    if (isAtBottom) {
+                        scrollToBottom();
+                    } else {
+                        queueMicrotask(() => setUnseenLines((count) => count + newLogs.length));
+                    }
                 }
             }
         } else {
@@ -75,17 +89,38 @@ function Terminal({
             }
 
             scrollToBottom();
+            queueMicrotask(() => setUnseenLines(0));
         }
 
         renderedLogsRef.current = logs;
-    }, [logs, isReady, write, clear, scrollToBottom]);
+    }, [logs, isReady, write, clear, scrollToBottom, isAtBottom]);
+
+    const jumpToLatest = () => {
+        scrollToBottom();
+        setUnseenLines(0);
+    };
 
     return (
-        <div
-            className={cn('overflow-hidden', className)}
-            ref={containerRef}
-            style={{ contain: 'strict' }}
-        />
+        <div className={cn('relative min-h-0 overflow-hidden', className)}>
+            <div
+                className="absolute inset-0 touch-none overflow-hidden overscroll-contain"
+                ref={containerRef}
+                style={{ contain: 'strict' }}
+            />
+            {unseenLines > 0 && (
+                <Button
+                    aria-label="Jump to latest logs"
+                    className="absolute right-3 bottom-3 z-10 shadow-md"
+                    onClick={jumpToLatest}
+                    size="sm"
+                    type="button"
+                    variant="secondary"
+                >
+                    <ArrowDown />
+                    Jump to latest ({unseenLines})
+                </Button>
+            )}
+        </div>
     );
 }
 

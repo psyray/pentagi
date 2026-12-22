@@ -178,7 +178,7 @@ func WrapGenerateFromSinglePrompt(
 				select {
 				case <-ctx.Done():
 					return "", ctx.Err()
-				case <-time.After(TooManyRequestsRetryDelay + time.Duration(idx)*time.Second):
+				case <-time.After(retryAfterDelay(err, idx)):
 				}
 				continue
 			}
@@ -307,7 +307,7 @@ func WrapGenerateContent(
 				select {
 				case <-ctx.Done():
 					return nil, ctx.Err()
-				case <-time.After(TooManyRequestsRetryDelay + time.Duration(idx)*time.Second):
+				case <-time.After(retryAfterDelay(err, idx)):
 				}
 				continue
 			}

@@ -15,7 +15,7 @@ import type {
     UsageStatsTotalDocument,
 } from '@/graphql/types';
 
-import { AgentType, UsageStatsPeriod } from '@/graphql/types';
+import { AgentType, StatusType, ToolCallStatus, UsageStatsPeriod } from '@/graphql/types';
 
 import type { Cassette } from '../cassette.ts';
 
@@ -75,9 +75,18 @@ const flowsExecutionStatsByPeriodFor = (
             flowTitle,
             tasks: [
                 entity('TaskExecutionStats', {
+                    createdAt: '2026-01-15T10:00:00.000Z',
+                    status: StatusType.Finished,
                     subAgentsCount: 1,
                     subtasks: [
                         entity('SubtaskExecutionStats', {
+                            agentTypes: [AgentType.Pentester],
+                            budgetSeconds: 300,
+                            createdAt: '2026-01-15T10:00:00.000Z',
+                            lastActivityAt: '2026-01-15T10:01:00.000Z',
+                            lastToolcallName: 'terminal',
+                            lastToolcallStatus: ToolCallStatus.Finished,
+                            status: StatusType.Finished,
                             subAgentsCount: 0,
                             subtaskId: '21',
                             subtaskTitle: 'E2E Subtask',
@@ -90,6 +99,8 @@ const flowsExecutionStatsByPeriodFor = (
                             totalUsageCacheOut: 0,
                             totalUsageIn: 500,
                             totalUsageOut: 120,
+                            type: 'recon',
+                            updatedAt: '2026-01-15T10:00:30.000Z',
                         }),
                     ],
                     taskId: '11',
@@ -103,6 +114,7 @@ const flowsExecutionStatsByPeriodFor = (
                     totalUsageCacheOut: 5,
                     totalUsageIn: 1200,
                     totalUsageOut: 300,
+                    updatedAt: '2026-01-15T10:01:00.000Z',
                 }),
             ],
             totalAssistantsCount: 1,

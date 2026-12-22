@@ -120,7 +120,7 @@ func (ap *assistantProvider) PrepareAgentChain(ctx context.Context) (int64, erro
 	msgChainType := database.MsgchainTypeAssistant
 	optAgentType := agentByChain[msgChainType]
 	ap.msgChainID, _, err = ap.fp.restoreChain(
-		ctx, nil, nil, optAgentType, msgChainType, systemPrompt, "",
+		ctx, nil, nil, optAgentType, msgChainType, systemPrompt, "", nil,
 	)
 	if err != nil {
 		logger.WithError(err).Error("failed to restore assistant msg chain")
@@ -637,7 +637,7 @@ func (ap *assistantProvider) patchAssistantFlowSubtasks(
 
 	logger.WithField("patchable_count", len(patchableSubs)).Debug("built patchable subtask list")
 
-	result, err := applySubtaskOperations(patchableSubs, patch, logger)
+	result, err := applySubtaskOperations(patchableSubs, patch, false, 0, logger)
 	if err != nil {
 		return fmt.Errorf("failed to apply subtask operations for task %d: %w", taskID, err)
 	}
@@ -681,6 +681,8 @@ func (ap *assistantProvider) patchAssistantFlowSubtasks(
 			Type:          database.StringToNullString(info.Type),
 			Evidence:      info.Evidence,
 			BudgetSeconds: database.Int64ToNullInt32(int64(info.BudgetSeconds)),
+			DependsOn:     info.DependsOn,
+			ParallelGroup: database.StringToNullString(info.ParallelGroup),
 		}); err != nil {
 			return fmt.Errorf("failed to create subtask %q for task %d: %w", info.Title, taskID, err)
 		}

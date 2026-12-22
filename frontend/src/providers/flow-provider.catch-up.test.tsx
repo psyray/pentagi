@@ -33,6 +33,7 @@ const flowPayload = (logs: string[]) => ({
         __typename: 'Flow',
         createdAt: '2026-01-01T00:00:00Z',
         id: '1',
+        projects: [],
         provider: { __typename: 'Provider', name: 'mock', type: 'custom' },
         status: 'running',
         terminals: [],

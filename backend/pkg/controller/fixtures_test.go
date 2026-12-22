@@ -277,6 +277,7 @@ type finishFakeQuerier struct {
 	flowStatus         []database.UpdateFlowStatusParams
 	taskStatus         []database.UpdateTaskStatusParams
 	subtaskStatus      []database.UpdateSubtaskStatusParams
+	subtaskFailed      []database.UpdateSubtaskFailedResultParams
 	assistantStatus    []database.UpdateAssistantStatusParams
 	assistantStatusErr error
 }
@@ -351,6 +352,25 @@ func (f *finishFakeQuerier) UpdateSubtaskStatus(
 	}
 
 	return database.Subtask{ID: arg.ID, Status: arg.Status}, nil
+}
+
+func (f *finishFakeQuerier) UpdateSubtaskFailedResult(
+	ctx context.Context, arg database.UpdateSubtaskFailedResultParams,
+) (database.Subtask, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Subtask{}, err
+	}
+	f.subtaskFailed = append(f.subtaskFailed, arg)
+	for _, subtasks := range f.subtasks {
+		for i := range subtasks {
+			if subtasks[i].ID == arg.ID {
+				subtasks[i].Status = database.SubtaskStatusFailed
+				subtasks[i].Result = arg.Result
+			}
+		}
+	}
+
+	return database.Subtask{ID: arg.ID, Status: database.SubtaskStatusFailed, Result: arg.Result}, nil
 }
 
 func (f *finishFakeQuerier) GetFlowContainers(ctx context.Context, _ int64) ([]database.Container, error) {
@@ -1230,6 +1250,20 @@ func (d *runRowsDB) UpdateSubtaskStatus(
 	return database.Subtask{ID: arg.ID, Status: arg.Status}, nil
 }
 
+func (d *runRowsDB) UpdateSubtaskFailedResult(
+	ctx context.Context, arg database.UpdateSubtaskFailedResultParams,
+) (database.Subtask, error) {
+	if err := d.enter(ctx, "UpdateSubtaskFailedResult"); err != nil {
+		return database.Subtask{}, err
+	}
+	d.mx.Lock()
+	defer d.mx.Unlock()
+
+	d.rows.subtasks[arg.ID] = database.SubtaskStatusFailed
+
+	return database.Subtask{ID: arg.ID, Status: database.SubtaskStatusFailed}, nil
+}
+
 func (d *runRowsDB) UpdateTaskStatus(ctx context.Context, arg database.UpdateTaskStatusParams) (database.Task, error) {
 	if err := d.enter(ctx, "UpdateTaskStatus:"+string(arg.Status)); err != nil {
 		return database.Task{}, err
@@ -1509,7 +1543,7 @@ func (p *agentFakeProvider) PutInputToAgentChain(ctx context.Context, chainID in
 	return nil
 }
 
-func (p *agentFakeProvider) RefineSubtasks(ctx context.Context, _ int64) ([]tools.SubtaskInfo, error) {
+func (p *agentFakeProvider) RefineSubtasks(ctx context.Context, _ int64) ([]tools.SubtaskInfoPatch, error) {
 	p.mx.Lock()
 	onRefine := p.onRefine
 	p.onRefine = nil
@@ -1608,6 +1642,7 @@ type generatorFakeQuerier struct {
 	subtasks      []database.Subtask
 	subtasksErr   error
 	subtaskLimit  int
+	nextSubtaskID int64
 }
 
 func (q *generatorFakeQuerier) CreateTask(ctx context.Context, arg database.CreateTaskParams) (database.Task, error) {
@@ -1653,10 +1688,52 @@ func (q *generatorFakeQuerier) CreateSubtask(
 	subtask := database.Subtask{
 		ID: int64(len(q.subtasks) + 1), TaskID: arg.TaskID, Status: arg.Status,
 		Title: arg.Title, Description: arg.Description,
+		DependsOn: arg.DependsOn, ParallelGroup: arg.ParallelGroup,
+	}
+	if q.nextSubtaskID > 0 {
+		subtask.ID = q.nextSubtaskID
+		q.nextSubtaskID++
 	}
 	q.subtasks = append(q.subtasks, subtask)
 
 	return subtask, nil
+}
+
+func (q *generatorFakeQuerier) UpdateSubtaskDependsOn(ctx context.Context, arg database.UpdateSubtaskDependsOnParams) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for i := range q.subtasks {
+		if q.subtasks[i].ID == arg.ID {
+			q.subtasks[i].DependsOn = arg.DependsOn
+			return nil
+		}
+	}
+
+	return nil
+}
+
+func (q *generatorFakeQuerier) UpdateSubtaskPlanning(
+	ctx context.Context, arg database.UpdateSubtaskPlanningParams,
+) (database.Subtask, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Subtask{}, err
+	}
+	for i := range q.subtasks {
+		if q.subtasks[i].ID == arg.ID {
+			q.subtasks[i].Title = arg.Title
+			q.subtasks[i].Description = arg.Description
+			q.subtasks[i].Type = arg.Type
+			q.subtasks[i].Evidence = arg.Evidence
+			q.subtasks[i].BudgetSeconds = arg.BudgetSeconds
+			q.subtasks[i].DependsOn = arg.DependsOn
+			q.subtasks[i].ParallelGroup = arg.ParallelGroup
+
+			return q.subtasks[i], nil
+		}
+	}
+
+	return database.Subtask{}, nil
 }
 
 func (q *generatorFakeQuerier) DeleteSubtasks(ctx context.Context, ids []int64) error {
@@ -1696,11 +1773,12 @@ func (m generatorFakeMsgLog) PutTaskMsg(ctx context.Context, _ database.MsglogTy
 type generatorFakeProvider struct {
 	providers.FlowProvider
 
-	plan      []tools.SubtaskInfo
-	err       error
-	cancel    context.CancelFunc
-	refined   []tools.SubtaskInfo
-	refineErr error
+	plan           []tools.SubtaskInfo
+	err            error
+	cancel         context.CancelFunc
+	refined        []tools.SubtaskInfo
+	refinedPatches []tools.SubtaskInfoPatch
+	refineErr      error
 }
 
 func (generatorFakeProvider) GetTaskTitle(context.Context, string) (string, error) {
@@ -1720,6 +1798,14 @@ func (p generatorFakeProvider) GenerateSubtasks(ctx context.Context, _ int64) ([
 	return p.plan, p.err
 }
 
-func (p generatorFakeProvider) RefineSubtasks(context.Context, int64) ([]tools.SubtaskInfo, error) {
-	return p.refined, p.refineErr
+func (p generatorFakeProvider) RefineSubtasks(context.Context, int64) ([]tools.SubtaskInfoPatch, error) {
+	if p.refinedPatches != nil {
+		return p.refinedPatches, p.refineErr
+	}
+	patches := make([]tools.SubtaskInfoPatch, len(p.refined))
+	for i, info := range p.refined {
+		patches[i] = tools.SubtaskInfoPatch{SubtaskInfo: info}
+	}
+
+	return patches, p.refineErr
 }

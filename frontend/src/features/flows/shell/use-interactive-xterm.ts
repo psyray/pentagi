@@ -15,6 +15,7 @@ import {
     isDarkMode,
 } from '@/components/shared/terminal/terminal-config';
 import { SAFE_PROTOCOLS } from '@/components/shared/terminal/terminal-sanitizer';
+import { attachTerminalTouchScroll } from '@/components/shared/terminal/touch-scroll';
 import { Log } from '@/lib/log';
 import { isMac } from '@/lib/utils/platform';
 
@@ -134,6 +135,7 @@ export function useInteractiveXterm(
         }
 
         let mounted = true;
+        let detachTouchScroll: (() => void) | null = null;
         let teardownMobileInput: (() => void) | null = null;
 
         const terminal = new Terminal({
@@ -208,6 +210,7 @@ export function useInteractiveXterm(
 
             try {
                 terminal.open(container);
+                detachTouchScroll = attachTerminalTouchScroll(container, terminal);
                 resizeObserver.observe(container);
 
                 if (mobileInputEnabledRef.current) {
@@ -250,6 +253,7 @@ export function useInteractiveXterm(
 
             onDataDisposable.dispose();
             resizeObserver.disconnect();
+            detachTouchScroll?.();
 
             if (teardownMobileInput) {
                 teardownMobileInput();

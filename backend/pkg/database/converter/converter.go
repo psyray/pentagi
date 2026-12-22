@@ -43,6 +43,7 @@ func ConvertFlow(flow database.Flow, containers []database.Container) *model.Flo
 		Status:    model.StatusType(flow.Status),
 		Terminals: ConvertContainers(containers),
 		Provider:  provider,
+		Projects:  []*model.Project{},
 		CreatedAt: flow.CreatedAt.Time,
 		UpdatedAt: flow.UpdatedAt.Time,
 	}

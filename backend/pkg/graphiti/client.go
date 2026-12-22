@@ -2,7 +2,11 @@ package graphiti
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"time"
 
 	graphiti "github.com/vxcontrol/graphiti-go-client"
@@ -43,6 +47,17 @@ type Client struct {
 	client  *graphiti.Client
 	enabled bool
 	timeout time.Duration
+	url     string
+}
+
+// QueueSize is the ingestion queue state reported by the Graphiti /queue-size endpoint.
+type QueueSize struct {
+	QueueSize       int            `json:"queue_size"`
+	ProcessingCount int            `json:"processing_count"`
+	DroppedTotal    int            `json:"dropped_total"`
+	ActiveGroups    int            `json:"active_groups"`
+	QueueByGroup    map[string]int `json:"queue_by_group"`
+	DroppedByGroup  map[string]int `json:"dropped_by_group"`
 }
 
 // The verdict is permanent for the process: on failure the caller keeps a disabled client for its whole
@@ -77,6 +92,7 @@ func NewClient(url string, timeout time.Duration, enabled bool) (*Client, error)
 		client:  client,
 		enabled: true,
 		timeout: timeout,
+		url:     url,
 	}, nil
 }
 
@@ -115,6 +131,43 @@ func awaitCall[T any](ctx context.Context, call func() (T, error)) (T, error) {
 
 		return zero, ctx.Err()
 	}
+}
+
+// GetQueueSize queries the Graphiti /queue-size endpoint to observe the
+// ingestion queue (waiting, processing, active groups, dropped counters).
+func (c *Client) GetQueueSize(ctx context.Context) (QueueSize, error) {
+	if !c.IsEnabled() {
+		return QueueSize{}, fmt.Errorf("graphiti is not enabled")
+	}
+
+	body, err := awaitCall(ctx, func() ([]byte, error) {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet,
+			strings.TrimRight(c.url, "/")+"/queue-size", nil)
+		if err != nil {
+			return nil, err
+		}
+		httpClient := &http.Client{Timeout: c.timeout}
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("graphiti queue-size returned status %d", resp.StatusCode)
+		}
+
+		return io.ReadAll(resp.Body)
+	})
+	if err != nil {
+		return QueueSize{}, err
+	}
+
+	var q QueueSize
+	if err := json.Unmarshal(body, &q); err != nil {
+		return QueueSize{}, fmt.Errorf("failed to decode graphiti queue-size: %w", err)
+	}
+
+	return q, nil
 }
 
 // AddMessages adds messages to Graphiti (no-op if disabled)

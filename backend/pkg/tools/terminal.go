@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"pentagi/pkg/database"
@@ -53,6 +54,9 @@ type terminal struct {
 	dockerClient       docker.DockerClient
 	tlp                TermLogProvider
 	defaultExecTimeout time.Duration
+	workspaceIsolation bool
+	workspaceMu        sync.Mutex
+	ensuredWorkspaces  map[string]bool
 }
 
 func NewTerminalTool(
@@ -63,6 +67,7 @@ func NewTerminalTool(
 	dockerClient docker.DockerClient,
 	tlp TermLogProvider,
 	defaultExecTimeout time.Duration,
+	workspaceIsolation bool,
 ) Tool {
 	return &terminal{
 		flowID:             flowID,
@@ -74,6 +79,7 @@ func NewTerminalTool(
 		dockerClient:       dockerClient,
 		tlp:                tlp,
 		defaultExecTimeout: defaultExecTimeout,
+		workspaceIsolation: workspaceIsolation,
 	}
 }
 
@@ -191,6 +197,44 @@ func (t *terminal) Handle(ctx context.Context, name string, args json.RawMessage
 	}
 }
 
+// ensureWorkspace creates the isolated workspace of a subtask once per terminal
+// so its first command can run with WorkingDir set to it.
+func (t *terminal) ensureWorkspace(ctx context.Context, containerName, workspace string) error {
+	t.workspaceMu.Lock()
+	if t.ensuredWorkspaces != nil && t.ensuredWorkspaces[workspace] {
+		t.workspaceMu.Unlock()
+		return nil
+	}
+	t.workspaceMu.Unlock()
+
+	payload := fmt.Sprintf("mkdir -p %s", shellSingleQuote(workspace))
+	cmd := docker.SandboxCommand(payload)
+	if t.taskID != nil {
+		cmd = docker.FlowCommand(payload)
+	}
+	createResp, err := t.dockerClient.ContainerExecCreate(ctx, containerName, client.ExecCreateOptions{
+		Cmd:          cmd,
+		AttachStdout: true,
+		AttachStderr: true,
+		WorkingDir:   docker.WorkFolderPathInContainer,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to create workspace directory exec: %w", err)
+	}
+	if _, err := t.getExecResult(ctx, createResp.ID, 30*time.Second, false); err != nil {
+		return fmt.Errorf("failed to create subtask workspace %s: %w", workspace, err)
+	}
+
+	t.workspaceMu.Lock()
+	if t.ensuredWorkspaces == nil {
+		t.ensuredWorkspaces = map[string]bool{}
+	}
+	t.ensuredWorkspaces[workspace] = true
+	t.workspaceMu.Unlock()
+
+	return nil
+}
+
 func (t *terminal) ExecCommand(
 	ctx context.Context,
 	cwd, command string,
@@ -217,8 +261,23 @@ func (t *terminal) ExecCommand(
 		return "", err
 	}
 
+	workspace := ""
+	if t.workspaceIsolation && t.subtaskID != nil {
+		workspace = docker.SubtaskWorkspacePath(*t.subtaskID)
+	}
+
 	if cwd == "" {
-		cwd = docker.WorkFolderPathInContainer
+		if workspace != "" {
+			cwd = workspace
+		} else {
+			cwd = docker.WorkFolderPathInContainer
+		}
+	}
+
+	if workspace != "" {
+		if err := t.ensureWorkspace(ctx, containerName, workspace); err != nil {
+			return "", err
+		}
 	}
 
 	// Format command with working directory and ANSI styling

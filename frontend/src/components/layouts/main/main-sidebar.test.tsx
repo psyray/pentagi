@@ -16,6 +16,7 @@ vi.mock('@/providers/favorites-provider', () => ({
     useFavorites: () => ({ addFavoriteFlow: vi.fn(), favoriteFlowIds: [], removeFavoriteFlow: vi.fn() }),
 }));
 vi.mock('@/providers/sidebar-flows-provider', () => ({ useSidebarFlows: () => ({ flows: [] }) }));
+vi.mock('@/providers/projects-provider', () => ({ useProjects: () => ({ projects: [] }) }));
 vi.mock('@/features/resources/use-resources-upload', () => ({
     useResourcesUpload: () => ({ fileInputKey: 'k', fileInputProps: {}, openFilePicker: vi.fn() }),
 }));

@@ -143,7 +143,12 @@ export const ROUTE_MANIFEST: RouteManifestEntry[] = [
         cassette: dashboardCassette,
         path: routes.dashboard,
         ready: (page) => page.getByText('E2E Alpha'),
-        sources: ['src/pages/dashboard', 'src/components/dashboard'],
+        sources: [
+            'src/pages/dashboard',
+            'src/components/dashboard',
+            'src/features/flows/dashboard/flow-execution-details.tsx',
+            'src/features/flows/dashboard/flow-execution-selection.ts',
+        ],
         tabs: [{ name: 'Overview', ready: (page) => page.getByRole('cell', { exact: true, name: 'e2e-provider' }) }],
     },
     {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"pentagi/pkg/database"
 	"pentagi/pkg/graphiti"
 	obs "pentagi/pkg/observability"
 	"pentagi/pkg/observability/langfuse"
@@ -120,22 +121,30 @@ type graphitiSearchTool struct {
 	subtaskID      *int64
 	groupID        string
 	graphitiClient GraphitiSearcher
+	db             database.Querier
 }
 
-// NewGraphitiSearchTool creates a new Graphiti search tool
+// NewGraphitiSearchTool creates a new Graphiti search tool. An optional database
+// handle enables the local recent-history fallback beside a lagging graph.
 func NewGraphitiSearchTool(
 	flowID int64,
 	taskID, subtaskID *int64,
 	groupID string,
 	graphitiClient GraphitiSearcher,
+	dbs ...database.Querier,
 ) Tool {
-	return &graphitiSearchTool{
+	tool := &graphitiSearchTool{
 		flowID:         flowID,
 		taskID:         taskID,
 		subtaskID:      subtaskID,
 		groupID:        groupID,
 		graphitiClient: graphitiClient,
 	}
+	if len(dbs) > 0 {
+		tool.db = dbs[0]
+	}
+
+	return tool
 }
 
 // IsAvailable checks if the tool is available
@@ -239,7 +248,7 @@ func (t *graphitiSearchTool) Handle(ctx context.Context, name string, args json.
 				langfuse.WithRetrieverLevel(langfuse.ObservationLevelWarning),
 			)
 			logger.WithError(err).Warnf("graphiti search '%s' unavailable, degrading gracefully", searchArgs.SearchType)
-			return softMsg, nil
+			return t.appendRecentFallback(ctx, searchArgs.Query, softMsg), nil
 		}
 
 		// The Graphiti server responded (connection succeeded), but with a
@@ -264,7 +273,7 @@ func (t *graphitiSearchTool) Handle(ctx context.Context, name string, args json.
 					langfuse.WithRetrieverLevel(langfuse.ObservationLevelWarning),
 				)
 				logger.WithError(err).Warnf("graphiti search '%s' returned HTTP %d, degrading gracefully", searchArgs.SearchType, statusCode)
-				return softMsg, nil
+				return t.appendRecentFallback(ctx, searchArgs.Query, softMsg), nil
 			}
 
 			// 4xx (or an unparseable status) likely means our own request was
@@ -287,7 +296,72 @@ func (t *graphitiSearchTool) Handle(ctx context.Context, name string, args json.
 		langfuse.WithRetrieverOutput(result),
 	)
 
-	return result, nil
+	return t.appendRecentFallback(ctx, searchArgs.Query, result), nil
+}
+
+func (t *graphitiSearchTool) appendRecentFallback(ctx context.Context, query, result string) string {
+	fallback := t.recentLocalContext(ctx, query)
+	if fallback == "" {
+		return result
+	}
+	if strings.TrimSpace(result) == "" {
+		return fallback
+	}
+
+	return result + "\n\n" + fallback
+}
+
+// recentLocalContext returns a bounded, fresh view of the flow's recent
+// toolcalls matching the query. It fills the ingestion lag of Graphiti with what
+// just happened in the flow.
+func (t *graphitiSearchTool) recentLocalContext(ctx context.Context, query string) string {
+	if t.db == nil {
+		return ""
+	}
+	calls, err := t.db.GetFlowToolcalls(ctx, t.flowID)
+	if err != nil || len(calls) == 0 {
+		return ""
+	}
+
+	tokens := make([]string, 0, 8)
+	for _, token := range strings.Fields(strings.ToLower(query)) {
+		token = strings.Trim(token, ".,;:()[]{}\"'")
+		if len(token) >= 3 {
+			tokens = append(tokens, token)
+		}
+	}
+
+	matches := make([]database.Toolcall, 0, 4)
+	for idx := len(calls) - 1; idx >= 0 && len(matches) < 4; idx-- {
+		call := calls[idx]
+		haystack := strings.ToLower(call.Name + " " + string(call.Args) + " " + call.Result)
+		if len(tokens) > 0 {
+			matched := false
+			for _, token := range tokens {
+				if strings.Contains(haystack, token) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		matches = append(matches, call)
+	}
+	if len(matches) == 0 {
+		return ""
+	}
+
+	lines := make([]string, 0, len(matches))
+	for idx := len(matches) - 1; idx >= 0; idx-- {
+		call := matches[idx]
+		args := strings.Join(strings.Fields(string(call.Args)), " ")
+		result := strings.Join(strings.Fields(call.Result), " ")
+		lines = append(lines, fmt.Sprintf("- %s(%s): %s", call.Name, truncateString(args, 120), truncateString(result, 240)))
+	}
+
+	return "## Local recent history fallback (not yet ingested in Graphiti)\n" + strings.Join(lines, "\n")
 }
 
 // retrieverInput builds the langfuse retriever input payload, including only

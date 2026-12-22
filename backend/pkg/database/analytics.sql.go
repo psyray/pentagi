@@ -140,19 +140,21 @@ func (q *Queries) GetMsgchainsForFlow(ctx context.Context, flowID int64) ([]GetM
 }
 
 const getSubtasksForTasks = `-- name: GetSubtasksForTasks :many
-SELECT id, task_id, title, status, created_at, updated_at
+SELECT id, task_id, title, status, type, budget_seconds, created_at, updated_at
 FROM subtasks
 WHERE task_id = ANY($1::BIGINT[])
 ORDER BY id ASC
 `
 
 type GetSubtasksForTasksRow struct {
-	ID        int64         `json:"id"`
-	TaskID    int64         `json:"task_id"`
-	Title     string        `json:"title"`
-	Status    SubtaskStatus `json:"status"`
-	CreatedAt sql.NullTime  `json:"created_at"`
-	UpdatedAt sql.NullTime  `json:"updated_at"`
+	ID            int64          `json:"id"`
+	TaskID        int64          `json:"task_id"`
+	Title         string         `json:"title"`
+	Status        SubtaskStatus  `json:"status"`
+	Type          sql.NullString `json:"type"`
+	BudgetSeconds sql.NullInt32  `json:"budget_seconds"`
+	CreatedAt     sql.NullTime   `json:"created_at"`
+	UpdatedAt     sql.NullTime   `json:"updated_at"`
 }
 
 // Get all subtasks for multiple tasks
@@ -168,6 +170,53 @@ func (q *Queries) GetSubtasksForTasks(ctx context.Context, taskIds []int64) ([]G
 		if err := rows.Scan(
 			&i.ID,
 			&i.TaskID,
+			&i.Title,
+			&i.Status,
+			&i.Type,
+			&i.BudgetSeconds,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getTasksForFlow = `-- name: GetTasksForFlow :many
+SELECT id, title, status, created_at, updated_at
+FROM tasks
+WHERE flow_id = $1
+ORDER BY id ASC
+`
+
+type GetTasksForFlowRow struct {
+	ID        int64        `json:"id"`
+	Title     string       `json:"title"`
+	Status    TaskStatus   `json:"status"`
+	CreatedAt sql.NullTime `json:"created_at"`
+	UpdatedAt sql.NullTime `json:"updated_at"`
+}
+
+// Get all tasks for a flow
+func (q *Queries) GetTasksForFlow(ctx context.Context, flowID int64) ([]GetTasksForFlowRow, error) {
+	rows, err := q.db.QueryContext(ctx, getTasksForFlow, flowID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetTasksForFlowRow
+	for rows.Next() {
+		var i GetTasksForFlowRow
+		if err := rows.Scan(
+			&i.ID,
 			&i.Title,
 			&i.Status,
 			&i.CreatedAt,
@@ -186,51 +235,8 @@ func (q *Queries) GetSubtasksForTasks(ctx context.Context, taskIds []int64) ([]G
 	return items, nil
 }
 
-const getTasksForFlow = `-- name: GetTasksForFlow :many
-SELECT id, title, created_at, updated_at
-FROM tasks
-WHERE flow_id = $1
-ORDER BY id ASC
-`
-
-type GetTasksForFlowRow struct {
-	ID        int64        `json:"id"`
-	Title     string       `json:"title"`
-	CreatedAt sql.NullTime `json:"created_at"`
-	UpdatedAt sql.NullTime `json:"updated_at"`
-}
-
-// Get all tasks for a flow
-func (q *Queries) GetTasksForFlow(ctx context.Context, flowID int64) ([]GetTasksForFlowRow, error) {
-	rows, err := q.db.QueryContext(ctx, getTasksForFlow, flowID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []GetTasksForFlowRow
-	for rows.Next() {
-		var i GetTasksForFlowRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Title,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const getToolcallsForFlow = `-- name: GetToolcallsForFlow :many
-SELECT tc.id, tc.status, tc.flow_id, tc.task_id, tc.subtask_id, tc.duration_seconds, tc.created_at, tc.updated_at
+SELECT tc.id, tc.status, tc.name, tc.flow_id, tc.task_id, tc.subtask_id, tc.duration_seconds, tc.created_at, tc.updated_at
 FROM toolcalls tc
 LEFT JOIN tasks t ON tc.task_id = t.id
 LEFT JOIN subtasks s ON tc.subtask_id = s.id
@@ -244,6 +250,7 @@ ORDER BY tc.created_at ASC
 type GetToolcallsForFlowRow struct {
 	ID              int64          `json:"id"`
 	Status          ToolcallStatus `json:"status"`
+	Name            string         `json:"name"`
 	FlowID          int64          `json:"flow_id"`
 	TaskID          sql.NullInt64  `json:"task_id"`
 	SubtaskID       sql.NullInt64  `json:"subtask_id"`
@@ -265,6 +272,7 @@ func (q *Queries) GetToolcallsForFlow(ctx context.Context, flowID int64) ([]GetT
 		if err := rows.Scan(
 			&i.ID,
 			&i.Status,
+			&i.Name,
 			&i.FlowID,
 			&i.TaskID,
 			&i.SubtaskID,

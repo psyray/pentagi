@@ -52,6 +52,8 @@
       {{if .Type.Valid}}<type>{{.Type.String}}</type>{{end}}
       {{with .Evidence}}<evidence>{{.}}</evidence>{{end}}
       {{if .BudgetSeconds.Valid}}<budget_seconds>{{.BudgetSeconds.Int32}}</budget_seconds>{{end}}
+      {{if .DependsOn}}<depends_on>{{.DependsOn}}</depends_on>{{end}}
+      {{if .ParallelGroup.Valid}}<parallel_group>{{.ParallelGroup.String}}</parallel_group>{{end}}
     </subtask>
     {{end}}
   </planned_subtasks>

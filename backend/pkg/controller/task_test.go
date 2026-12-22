@@ -244,6 +244,15 @@ func (p *resumeFakePlan) PopSubtask(ctx context.Context, _ TaskUpdater) (Subtask
 	return p.next, nil
 }
 
+func (p *resumeFakePlan) PopSubtaskGroup(ctx context.Context, updater TaskUpdater, limit int) ([]SubtaskWorker, error) {
+	st, err := p.PopSubtask(ctx, updater)
+	if err != nil || st == nil {
+		return nil, err
+	}
+
+	return []SubtaskWorker{st}, nil
+}
+
 func (p *resumeFakePlan) RefineSubtasks(context.Context) error { return p.onRefine() }
 
 func newResumableTask(plan *resumeFakePlan, provider *resumeFakeProvider) (*taskWorker, *generatorFakeQuerier, *resumeFakeMsgLog) {

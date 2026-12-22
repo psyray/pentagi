@@ -283,7 +283,7 @@ func TestArgs_SubtaskPatch_NamesTheOperationItRefusesAndWhy(t *testing.T) {
 		{
 			name:    "modify without any change",
 			ops:     []SubtaskOperation{{Op: SubtaskOpModify, ID: &id}},
-			wantErr: "operation 0: modify requires at least one field to change (title, description, type, evidence or budget_seconds)",
+			wantErr: "operation 0: modify requires at least one field to change (title, description, type, evidence, budget_seconds, depends_on or parallel_group)",
 		},
 		{
 			name: "modify only the planned budget",
@@ -340,6 +340,46 @@ func TestArgs_SubtaskPatch_NamesTheOperationItRefusesAndWhy(t *testing.T) {
 				t.Errorf("Validate() = %v, want %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestArgs_SubtaskPatch_RefusesOversizedPatch(t *testing.T) {
+	t.Parallel()
+
+	ops := make(SubtaskOperations, MaxSubtaskPatchOperations+1)
+	for i := range ops {
+		ops[i] = SubtaskOperation{Op: SubtaskOpAdd, Title: "t", Description: "d"}
+	}
+	err := SubtaskPatch{Operations: ops, Message: "m"}.ValidateRefiner()
+	if err == nil || !strings.Contains(err.Error(), "maximum") {
+		t.Fatalf("ValidateRefiner() = %v, want an oversized-patch refusal", err)
+	}
+	if err := (SubtaskPatch{Operations: ops, Message: "m"}).Validate(); err != nil {
+		t.Fatalf("Validate() must stay open for non-refiner patches: %v", err)
+	}
+}
+
+func TestArgs_SubtaskPatch_RefusesSeveralCodingAdds(t *testing.T) {
+	t.Parallel()
+
+	patch := SubtaskPatch{Operations: SubtaskOperations{
+		{Op: SubtaskOpAdd, Title: "a", Description: "d", Type: "coding"},
+		{Op: SubtaskOpAdd, Title: "b", Description: "d", Type: "Setup"},
+	}, Message: "m"}
+	err := patch.ValidateRefiner()
+	if err == nil || !strings.Contains(err.Error(), "coding/setup") {
+		t.Fatalf("ValidateRefiner() = %v, want a coding/setup refusal", err)
+	}
+	if err := patch.Validate(); err != nil {
+		t.Fatalf("Validate() must stay open for non-refiner patches: %v", err)
+	}
+
+	one := SubtaskPatch{Operations: SubtaskOperations{
+		{Op: SubtaskOpAdd, Title: "a", Description: "d", Type: "coding"},
+		{Op: SubtaskOpAdd, Title: "b", Description: "d", Type: "reporting"},
+	}, Message: "m"}
+	if err := one.ValidateRefiner(); err != nil {
+		t.Fatalf("ValidateRefiner() = %v, want a single coding add plus reporting allowed", err)
 	}
 }
 

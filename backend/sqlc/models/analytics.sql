@@ -13,14 +13,14 @@ ORDER BY created_at DESC;
 
 -- name: GetTasksForFlow :many
 -- Get all tasks for a flow
-SELECT id, title, created_at, updated_at
+SELECT id, title, status, created_at, updated_at
 FROM tasks
 WHERE flow_id = $1
 ORDER BY id ASC;
 
 -- name: GetSubtasksForTasks :many
 -- Get all subtasks for multiple tasks
-SELECT id, task_id, title, status, created_at, updated_at
+SELECT id, task_id, title, status, type, budget_seconds, created_at, updated_at
 FROM subtasks
 WHERE task_id = ANY(@task_ids::BIGINT[])
 ORDER BY id ASC;
@@ -36,7 +36,7 @@ ORDER BY created_at ASC;
 
 -- name: GetToolcallsForFlow :many
 -- Get all toolcalls for a flow
-SELECT tc.id, tc.status, tc.flow_id, tc.task_id, tc.subtask_id, tc.duration_seconds, tc.created_at, tc.updated_at
+SELECT tc.id, tc.status, tc.name, tc.flow_id, tc.task_id, tc.subtask_id, tc.duration_seconds, tc.created_at, tc.updated_at
 FROM toolcalls tc
 LEFT JOIN tasks t ON tc.task_id = t.id
 LEFT JOIN subtasks s ON tc.subtask_id = s.id

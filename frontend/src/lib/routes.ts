@@ -20,6 +20,8 @@ export const routes = {
     dashboard: '/dashboard',
 
     flow: (id: number | string, { tab }: { tab?: string } = {}) => withQuery(`/flows/${id}`, { tab }),
+    flowAutomation: (id: number | string, subtaskId?: number | string) =>
+        withQuery(`/flows/${id}`, { subtask: subtaskId != null ? String(subtaskId) : undefined, tab: 'automation' }),
     flowReport: (id: number | string) => `/flows/${id}/report`,
     flowReportDocument: (flowId: number | string, reportId: number | string) => `/flows/${flowId}/reports/${reportId}`,
     flows: '/flows',

@@ -59,6 +59,8 @@ type SubtaskInfo struct {
 	Type          string  `json:"type,omitempty" jsonschema:"title=Subtask type" jsonschema_description:"Optional plan step, one kebab-case value from: recon, enumeration, vulnerability-analysis, web-testing, exploitation, credential-access, privilege-escalation, lateral-movement, collection, exfiltration, persistence, research, analysis, verification, setup, coding, reporting. Omit when none fits; never invent a value."`
 	Evidence      Strings `json:"evidence,omitempty" jsonschema:"title=Expected evidence classes" jsonschema_description:"Optional list (0-3) of proof classes this subtask is expected to produce, e.g. http-discovery-evidence, injection-evidence, credential-evidence, objective-achieved-evidence. Omit when the subtask produces no specific proof."`
 	BudgetSeconds Int64   `json:"budget_seconds,omitempty" jsonschema:"title=Planned time budget (seconds)" jsonschema_description:"Optional planned wall-clock allowance for this subtask, in seconds (e.g. 600 for 10 minutes). Omit when the task has no time budget."`
+	DependsOn     []int64 `json:"depends_on,omitempty" jsonschema:"title=Subtask dependencies" jsonschema_description:"Optional list of prerequisite subtask IDs that must finish before this subtask starts. Omit when there is no dependency; independent subtasks stay without dependencies so they can run in parallel."`
+	ParallelGroup string  `json:"parallel_group,omitempty" jsonschema:"title=Parallel group" jsonschema_description:"Optional label grouping independent subtasks that may run concurrently (for example 'recon-hosts'). Never put dependent subtasks in the same group."`
 }
 
 type SubtaskList struct {
@@ -87,6 +89,8 @@ type SubtaskOperation struct {
 	Type          string               `json:"type,omitempty" jsonschema:"title=Subtask type" jsonschema_description:"Optional plan step (same vocabulary as SubtaskInfo.type). For 'add' set it when relevant; for 'modify' set it to change it, leave empty to keep the existing value, use 'none' to clear it."`
 	Evidence      Strings              `json:"evidence,omitempty" jsonschema:"title=Expected evidence classes" jsonschema_description:"Optional list of proof classes (same vocabulary as SubtaskInfo.evidence). For 'add' set it when relevant; for 'modify' set it to replace it, leave empty to keep the existing value."`
 	BudgetSeconds Int64                `json:"budget_seconds,omitempty" jsonschema:"title=Planned time budget (seconds)" jsonschema_description:"Optional planned wall-clock allowance in seconds (same meaning as SubtaskInfo.budget_seconds)."`
+	DependsOn     []int64              `json:"depends_on,omitempty" jsonschema:"title=Subtask dependencies" jsonschema_description:"Optional prerequisite subtask IDs (same meaning as SubtaskInfo.depends_on)."`
+	ParallelGroup string               `json:"parallel_group,omitempty" jsonschema:"title=Parallel group" jsonschema_description:"Optional parallel group label (same meaning as SubtaskInfo.parallel_group). For 'modify' set it to change it, leave empty to keep the existing value, use 'none' to clear it."`
 }
 
 type SubtaskInfoPatch struct {
@@ -99,6 +103,11 @@ type SubtaskPatch struct {
 	Operations SubtaskOperations `json:"operations" jsonschema:"required" jsonschema_description:"List of operations to apply to the current subtask list. Empty array means no changes needed. Each operation's title/description, when present, is an engagement-log plan entry (see operations)."`
 	Message    string            `json:"message" jsonschema:"required,title=Refinement summary" jsonschema_description:"Engagement-log entry — a 1-2 short sentence running commentary on the changes made and the justification for the modifications. Written in the engagement language declared by your system prompt."`
 }
+
+// MaxSubtaskPatchOperations bounds a single refiner patch. Larger rewrites
+// must be split across refinement rounds so a patch stays auditable and cannot
+// mass-rewrite the plan in one response.
+const MaxSubtaskPatchOperations = 12
 
 type TaskResult struct {
 	// Success is a pointer so an omitted field is distinguishable from false.
@@ -182,11 +191,33 @@ type AskUser struct {
 	Message string `json:"message" jsonschema:"required,title=Question for user" jsonschema_description:"Engagement-log entry — clarification question or any other information addressed to the engagement coordinator. Written in the engagement language declared by your system prompt."`
 }
 
+// Evidence is the optional structured proof carried by a closing tool result.
+// A solid evidence lets the harness accept a closure deterministically instead
+// of asking the completion critic to re-evaluate the whole bundle.
+type Evidence struct {
+	Class   string   `json:"class,omitempty" jsonschema_description:"Evidence class or kind (for example flag, shell, file, credential, vulnerability)."`
+	Proof   string   `json:"proof,omitempty" jsonschema_description:"Concrete proof observed from the target (flag value, command output excerpt, file content digest, response marker)."`
+	Paths   []string `json:"paths,omitempty" jsonschema_description:"Filesystem paths of the produced artifacts, when the evidence is a file or report."`
+	SHA256  string   `json:"sha256,omitempty" jsonschema_description:"SHA-256 digest of the produced artifact, when available."`
+	Command string   `json:"command,omitempty" jsonschema_description:"Exact command that produced or verified the evidence."`
+}
+
+// Solid reports whether the evidence names a class and a verifiable proof.
+func (e *Evidence) Solid() bool {
+	if e == nil {
+		return false
+	}
+
+	return strings.TrimSpace(e.Class) != "" && (strings.TrimSpace(e.Proof) != "" ||
+		strings.TrimSpace(e.SHA256) != "" || len(e.Paths) > 0)
+}
+
 type Done struct {
 	// Success is a pointer for the reason TaskResult.Success is.
-	Success *Bool  `json:"success" jsonschema:"title=Execution result,type=boolean" jsonschema_description:"True if the subtask was executed successfully and its objective was reached"`
-	Result  string `json:"result" jsonschema:"required,title=Subtask result description" jsonschema_description:"Engagement-log closing entry — fully detailed write-up of the subtask outcome (what was achieved or why it failed). Written in the engagement language declared by your system prompt."`
-	Message string `json:"message" jsonschema:"required,title=Subtask result message" jsonschema_description:"Engagement-log closing summary — a concise 1-2 sentence recap of the subtask outcome. Written in the engagement language declared by your system prompt."`
+	Success  *Bool     `json:"success" jsonschema:"title=Execution result,type=boolean" jsonschema_description:"True if the subtask was executed successfully and its objective was reached"`
+	Result   string    `json:"result" jsonschema:"required,title=Subtask result description" jsonschema_description:"Engagement-log closing entry — fully detailed write-up of the subtask outcome (what was achieved or why it failed). Written in the engagement language declared by your system prompt."`
+	Evidence *Evidence `json:"evidence,omitempty" jsonschema_description:"Optional structured proof of the objective reached: class, concrete proof (flag/output/marker), artifact paths, sha256, command. A solid evidence lets the harness accept the closure without an LLM critic."`
+	Message  string    `json:"message" jsonschema:"required,title=Subtask result message" jsonschema_description:"Engagement-log closing summary — a concise 1-2 sentence recap of the subtask outcome. Written in the engagement language declared by your system prompt."`
 }
 
 type TerminalAction struct {
@@ -202,6 +233,7 @@ type AskAdvice struct {
 	Question string `json:"question" jsonschema:"required" jsonschema_description:"Technical-channel payload — detailed question for the senior mentor describing the issue and what you need to figure out. Always written in English; never translated."`
 	Code     string `json:"code" jsonschema_description:"Technical-channel excerpt — optional code snippet relevant to the question. Preserve verbatim; do not translate code or comments."`
 	Output   string `json:"output" jsonschema_description:"Technical-channel excerpt — optional stdout/stderr excerpt relevant to the question. Preserve verbatim."`
+	Enrich   Bool   `json:"enrich,omitempty" jsonschema:"type=boolean" jsonschema_description:"Optional (default false): set true to ask the context enricher to gather supplementary historical memory and knowledge-graph context before the adviser answers. Leave false for a direct adviser answer; you already have the target tools yourself."`
 	Message  string `json:"message" jsonschema:"required,title=Ask advice message" jsonschema_description:"Engagement-log entry — a 1-2 short sentence running commentary explaining what you are asking the mentor and why. Written in the engagement language declared by your system prompt."`
 }
 
@@ -387,8 +419,9 @@ type CoderAction struct {
 }
 
 type CodeResult struct {
-	Result  string `json:"result" jsonschema:"required,title=Code result description" jsonschema_description:"Technical-channel payload — fully detailed code-development report (or error explanation) returned to the calling agent, with usage instructions for the result. Always written in English; never translated."`
-	Message string `json:"message" jsonschema:"required,title=Code result message" jsonschema_description:"Engagement-log entry — a 1-2 short sentence running commentary with the result and the path to reach the goal. Written in the engagement language declared by your system prompt."`
+	Result   string    `json:"result" jsonschema:"required,title=Code result description" jsonschema_description:"Technical-channel payload — fully detailed code-development report (or error explanation) returned to the calling agent, with usage instructions for the result. Always written in English; never translated."`
+	Evidence *Evidence `json:"evidence,omitempty" jsonschema_description:"Optional structured proof of the result: class, concrete proof, artifact paths, sha256, command."`
+	Message  string    `json:"message" jsonschema:"required,title=Code result message" jsonschema_description:"Engagement-log entry — a 1-2 short sentence running commentary with the result and the path to reach the goal. Written in the engagement language declared by your system prompt."`
 }
 
 type PentesterAction struct {
@@ -397,8 +430,9 @@ type PentesterAction struct {
 }
 
 type HackResult struct {
-	Result  string `json:"result" jsonschema:"required,title=Hack result description" jsonschema_description:"Technical-channel payload — fully detailed penetration-test report (or error explanation) returned to the calling agent, with usage instructions for the result. Always written in English; never translated."`
-	Message string `json:"message" jsonschema:"required,title=Hack result message" jsonschema_description:"Engagement-log entry — a 1-2 short sentence running commentary with the result and the path to reach the goal. Written in the engagement language declared by your system prompt."`
+	Result   string    `json:"result" jsonschema:"required,title=Hack result description" jsonschema_description:"Technical-channel payload — fully detailed penetration-test report (or error explanation) returned to the calling agent, with usage instructions for the result. Always written in English; never translated."`
+	Evidence *Evidence `json:"evidence,omitempty" jsonschema_description:"Optional structured proof of the objective reached: class, concrete proof (flag/output/marker), artifact paths, sha256, command."`
+	Message  string    `json:"message" jsonschema:"required,title=Hack result message" jsonschema_description:"Engagement-log entry — a 1-2 short sentence running commentary with the result and the path to reach the goal. Written in the engagement language declared by your system prompt."`
 }
 
 // FlowStatusDetail controls the level of detail returned by get_flow_status.
@@ -485,8 +519,8 @@ func (sp SubtaskPatch) Validate() error {
 			if op.ID == nil {
 				return fmt.Errorf("operation %d: modify requires id", i)
 			}
-			if op.Title == "" && op.Description == "" && op.Type == "" && len(op.Evidence) == 0 && op.BudgetSeconds == 0 {
-				return fmt.Errorf("operation %d: modify requires at least one field to change (title, description, type, evidence or budget_seconds)", i)
+			if op.Title == "" && op.Description == "" && op.Type == "" && len(op.Evidence) == 0 && op.BudgetSeconds == 0 && op.DependsOn == nil && op.ParallelGroup == "" {
+				return fmt.Errorf("operation %d: modify requires at least one field to change (title, description, type, evidence, budget_seconds, depends_on or parallel_group)", i)
 			}
 		case SubtaskOpReorder:
 			if op.ID == nil {
@@ -497,6 +531,34 @@ func (sp SubtaskPatch) Validate() error {
 		}
 	}
 	return nil
+}
+
+// MaxRefinerCodingAddsPerPatch is the maximum number of coding/setup add
+// operations the refiner may emit in one patch; larger deliverables are split
+// across refinement rounds.
+const MaxRefinerCodingAddsPerPatch = 1
+
+// ValidateRefiner validates a refiner patch and enforces the per-patch
+// operation bound; assistant plan patches are not subject to that bound.
+func (sp SubtaskPatch) ValidateRefiner() error {
+	if len(sp.Operations) > MaxSubtaskPatchOperations {
+		return fmt.Errorf("patch has %d operations, maximum is %d; split the changes across refinement rounds", len(sp.Operations), MaxSubtaskPatchOperations)
+	}
+	codingAdds := 0
+	for _, op := range sp.Operations {
+		if op.Op != SubtaskOpAdd {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(op.Type)) {
+		case "coding", "setup":
+			codingAdds++
+		}
+	}
+	if codingAdds > MaxRefinerCodingAddsPerPatch {
+		return fmt.Errorf("patch adds %d coding/setup subtasks, maximum is %d; add one small artifact per refinement round", codingAdds, MaxRefinerCodingAddsPerPatch)
+	}
+
+	return sp.Validate()
 }
 
 // Normalize repairs the common case where the model omits the operation type:

@@ -23,10 +23,12 @@ type Querier interface {
 	CountContainers(ctx context.Context) (int64, error)
 	CountFlowTemplates(ctx context.Context) (int64, error)
 	CountFlows(ctx context.Context) (int64, error)
+	CountHarnessEventsByType(ctx context.Context, flowID int64) ([]CountHarnessEventsByTypeRow, error)
 	CountPrompts(ctx context.Context) (int64, error)
 	CountSubtasks(ctx context.Context) (int64, error)
 	CountTasks(ctx context.Context) (int64, error)
 	CountToolcalls(ctx context.Context) (int64, error)
+	CountUserProjectsByIDs(ctx context.Context, arg CountUserProjectsByIDsParams) (int64, error)
 	CountUsers(ctx context.Context) (int64, error)
 	CreateAPIToken(ctx context.Context, arg CreateAPITokenParams) (ApiToken, error)
 	CreateAgentLog(ctx context.Context, arg CreateAgentLogParams) (Agentlog, error)
@@ -35,8 +37,11 @@ type Querier interface {
 	CreateContainer(ctx context.Context, arg CreateContainerParams) (Container, error)
 	CreateFlow(ctx context.Context, arg CreateFlowParams) (Flow, error)
 	CreateFlowTemplate(ctx context.Context, arg CreateFlowTemplateParams) (FlowTemplate, error)
+	CreateGraphitiOutboxMessage(ctx context.Context, arg CreateGraphitiOutboxMessageParams) (GraphitiOutbox, error)
+	CreateHarnessEvent(ctx context.Context, arg CreateHarnessEventParams) (HarnessEvent, error)
 	CreateMsgChain(ctx context.Context, arg CreateMsgChainParams) (Msgchain, error)
 	CreateMsgLog(ctx context.Context, arg CreateMsgLogParams) (Msglog, error)
+	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateProvider(ctx context.Context, arg CreateProviderParams) (Provider, error)
 	CreateReport(ctx context.Context, arg CreateReportParams) (Report, error)
 	CreateReportLog(ctx context.Context, arg CreateReportLogParams) (ReportLog, error)
@@ -66,11 +71,14 @@ type Querier interface {
 	// text result of (cmetadata ->> 'flow_id') which uses JSON ->> extraction.
 	DeleteFlowMemoryDocuments(ctx context.Context, flowID sql.NullString) error
 	DeleteFlowTemplate(ctx context.Context, arg DeleteFlowTemplateParams) error
+	DeleteGraphitiOutboxMessage(ctx context.Context, id int64) error
+	FailGraphitiOutboxMessage(ctx context.Context, arg FailGraphitiOutboxMessageParams) (GraphitiOutbox, error)
 	// Delete a knowledge document by UUID (admin — no user_id check).
 	DeleteKnowledgeDocument(ctx context.Context, uuid sql.NullString) error
 	// Removes a chain that is not FK-bound to its owner, e.g. a report's chains once
 	// the report is deleted (backlog v2, L8).
 	DeleteMsgChain(ctx context.Context, id int64) error
+	DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error)
 	DeletePrompt(ctx context.Context, id int64) error
 	DeleteProvider(ctx context.Context, id int64) (Provider, error)
 	DeleteReport(ctx context.Context, arg DeleteReportParams) error
@@ -157,12 +165,17 @@ type Querier interface {
 	// One dense row per calendar day in the caller's timezone, zeros included.
 	GetFlowsStatsByDay(ctx context.Context, arg GetFlowsStatsByDayParams) ([]GetFlowsStatsByDayRow, error)
 	GetGlobalReportTemplates(ctx context.Context) ([]ReportTemplate, error)
+	GetGraphitiOutboxStats(ctx context.Context) (GetGraphitiOutboxStatsRow, error)
+	GetReadyGraphitiOutboxMessages(ctx context.Context, limit int32) ([]GraphitiOutbox, error)
 	// Fetch a single knowledge document by its UUID (admin view — no user_id check).
 	GetKnowledgeDocument(ctx context.Context, uuid string) (GetKnowledgeDocumentRow, error)
 	GetMaxReportSectionPosition(ctx context.Context, reportID int64) (sql.NullInt32, error)
 	GetMsgChain(ctx context.Context, id int64) (Msgchain, error)
 	// Get all msgchains for a flow (including task and subtask level)
 	GetMsgchainsForFlow(ctx context.Context, flowID int64) ([]GetMsgchainsForFlowRow, error)
+	GetProject(ctx context.Context, arg GetProjectParams) (GetProjectRow, error)
+	GetProjectsByUser(ctx context.Context, userID int64) ([]GetProjectsByUserRow, error)
+	GetProjectsForFlows(ctx context.Context, arg GetProjectsForFlowsParams) ([]GetProjectsForFlowsRow, error)
 	GetPrompts(ctx context.Context) ([]Prompt, error)
 	GetProvider(ctx context.Context, id int64) (Provider, error)
 	GetProviders(ctx context.Context) ([]Provider, error)
@@ -301,11 +314,14 @@ type Querier interface {
 	ListAllKnowledgeDocuments(ctx context.Context) ([]ListAllKnowledgeDocumentsRow, error)
 	// List non-memory knowledge documents belonging to a specific flow (admin scoped).
 	ListFlowKnowledgeDocuments(ctx context.Context, flowID sql.NullString) ([]ListFlowKnowledgeDocumentsRow, error)
+	ListHarnessEventsByFlow(ctx context.Context, flowID int64) ([]HarnessEvent, error)
+	ListHarnessEventsBySubtask(ctx context.Context, subtaskID sql.NullInt64) ([]HarnessEvent, error)
 	// Every template the Settings page lists for the caller: the caller's own plus
 	// the global ones, newest first.
 	ListReportTemplates(ctx context.Context, userID sql.NullInt64) ([]ReportTemplate, error)
 	// List all non-memory knowledge documents owned by a specific user (user-scoped view).
 	ListUserKnowledgeDocuments(ctx context.Context, userID sql.NullString) ([]ListUserKnowledgeDocumentsRow, error)
+	ReorderProjects(ctx context.Context, arg ReorderProjectsParams) error
 	// A resume restarts the run cleanly: the previous finished_at and error must
 	// not linger while the worker is generating again.
 	ResetReportForResume(ctx context.Context, arg ResetReportForResumeParams) (Report, error)
@@ -325,6 +341,7 @@ type Querier interface {
 	// lim          maximum number of rows to return
 	// user_id      owner filter as a decimal text string (e.g. "42")
 	SearchUserKnowledgeDocuments(ctx context.Context, arg SearchUserKnowledgeDocumentsParams) ([]SearchUserKnowledgeDocumentsRow, error)
+	SetFlowProjects(ctx context.Context, arg SetFlowProjectsParams) error
 	SetReportBrandingLogo(ctx context.Context, arg SetReportBrandingLogoParams) error
 	SetReportBrandingText(ctx context.Context, arg SetReportBrandingTextParams) (Report, error)
 	// Used by resumeReport when the operator grants fresh content seconds.
@@ -402,6 +419,7 @@ type Querier interface {
 	UpdateMsgChain(ctx context.Context, arg UpdateMsgChainParams) (Msgchain, error)
 	UpdateMsgChainUsage(ctx context.Context, arg UpdateMsgChainUsageParams) (Msgchain, error)
 	UpdateMsgLogResult(ctx context.Context, arg UpdateMsgLogResultParams) (Msglog, error)
+	UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error)
 	UpdatePrompt(ctx context.Context, arg UpdatePromptParams) (Prompt, error)
 	UpdateProvider(ctx context.Context, arg UpdateProviderParams) (Provider, error)
 	UpdateReportProgress(ctx context.Context, arg UpdateReportProgressParams) (Report, error)
@@ -410,6 +428,8 @@ type Querier interface {
 	UpdateReportStatus(ctx context.Context, arg UpdateReportStatusParams) (Report, error)
 	UpdateReportTemplate(ctx context.Context, arg UpdateReportTemplateParams) (ReportTemplate, error)
 	UpdateSubtaskContext(ctx context.Context, arg UpdateSubtaskContextParams) (Subtask, error)
+	UpdateSubtaskDependsOn(ctx context.Context, arg UpdateSubtaskDependsOnParams) error
+	UpdateSubtaskPlanning(ctx context.Context, arg UpdateSubtaskPlanningParams) (Subtask, error)
 	UpdateSubtaskFailedResult(ctx context.Context, arg UpdateSubtaskFailedResultParams) (Subtask, error)
 	UpdateSubtaskFinishedResult(ctx context.Context, arg UpdateSubtaskFinishedResultParams) (Subtask, error)
 	UpdateSubtaskResult(ctx context.Context, arg UpdateSubtaskResultParams) (Subtask, error)

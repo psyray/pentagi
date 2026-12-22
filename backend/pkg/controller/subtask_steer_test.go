@@ -41,6 +41,14 @@ func (c steerSubtaskController) RefineSubtasks(context.Context) error   { return
 func (c steerSubtaskController) PopSubtask(context.Context, TaskUpdater) (SubtaskWorker, error) {
 	return nil, nil
 }
+func (c steerSubtaskController) PopSubtaskGroup(ctx context.Context, updater TaskUpdater, limit int) ([]SubtaskWorker, error) {
+	st, err := c.PopSubtask(ctx, updater)
+	if err != nil || st == nil {
+		return nil, err
+	}
+
+	return []SubtaskWorker{st}, nil
+}
 func (c steerSubtaskController) ListSubtasks(context.Context) []SubtaskWorker {
 	return c.subtasks
 }
@@ -76,6 +84,57 @@ func TestTaskWorker_Steer_ReachesARunningSubtaskEvenWhenTheTaskIsWaiting(t *test
 
 	require.NoError(t, tw.Steer(context.Background(), "keep going on the current subtask"))
 	assert.Equal(t, []string{"keep going on the current subtask"}, sub.steers)
+}
+
+func TestTaskWorker_Steer_BroadcastsToAllRunningSubtasks(t *testing.T) {
+	t.Parallel()
+
+	runningA := &steerRecordingSubtask{}
+	runningB := &steerRecordingSubtask{}
+	completed := &steerRecordingSubtask{completed: true}
+	waiting := &steerRecordingSubtask{waiting: true}
+	tw := &taskWorker{
+		mx:      &sync.RWMutex{},
+		stc:     steerSubtaskController{subtasks: []SubtaskWorker{runningA, completed, waiting, runningB}},
+		taskCtx: &TaskContext{TaskID: 42},
+	}
+
+	require.NoError(t, tw.Steer(context.Background(), "pivot to the second host"))
+	assert.Equal(t, []string{"pivot to the second host"}, runningA.steers)
+	assert.Equal(t, []string{"pivot to the second host"}, runningB.steers)
+	assert.Empty(t, completed.steers)
+	assert.Empty(t, waiting.steers)
+}
+
+type notesRecordingSubtask struct {
+	SubtaskWorker
+
+	id      int64
+	chainID int64
+}
+
+func (s *notesRecordingSubtask) GetSubtaskID() int64  { return s.id }
+func (s *notesRecordingSubtask) GetMsgChainID() int64 { return s.chainID }
+func (s *notesRecordingSubtask) IsCompleted() bool    { return false }
+func (s *notesRecordingSubtask) IsWaiting() bool      { return false }
+
+func TestTaskWorker_DeliverNotes_ReachesEverySubtaskOfTheBatch(t *testing.T) {
+	t.Parallel()
+
+	prv := &agentFakeProvider{chains: map[int64][]string{}}
+	a := &notesRecordingSubtask{id: 1, chainID: 101}
+	b := &notesRecordingSubtask{id: 2, chainID: 102}
+	tw := &taskWorker{
+		mx:      &sync.RWMutex{},
+		notes:   []string{"the host is 10.0.0.5"},
+		taskCtx: &TaskContext{TaskID: 42, FlowContext: FlowContext{Provider: prv}},
+	}
+
+	require.NoError(t, tw.deliverNotes(context.Background(), []SubtaskWorker{a, b}))
+	_, chains := prv.recordedRun()
+	assert.Equal(t, []string{"the host is 10.0.0.5"}, chains[101])
+	assert.Equal(t, []string{"the host is 10.0.0.5"}, chains[102])
+	assert.Nil(t, tw.notes, "notes are delivered once")
 }
 
 func TestTaskWorker_Steer_QueuesBetweenSubtasks(t *testing.T) {

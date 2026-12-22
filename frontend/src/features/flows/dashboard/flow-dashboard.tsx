@@ -1,7 +1,8 @@
 import { useQuery } from '@apollo/client/react';
 import { useState } from 'react';
 
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ScrollableTabsList } from '@/components/ui/scrollable-tabs-list';
+import { Tabs, TabsContent, TabsTrigger } from '@/components/ui/tabs';
 import FlowDashboardAnalytics from '@/features/flows/dashboard/flow-dashboard-analytics';
 import { FlowDashboardOverview } from '@/features/flows/dashboard/flow-dashboard-overview';
 import { KgDashboardEnabledDocument } from '@/graphql/types';
@@ -41,10 +42,10 @@ function FlowDashboard() {
             onValueChange={setTab}
             value={effectiveTab}
         >
-            <TabsList className="flex w-fit">
+            <ScrollableTabsList>
                 <TabsTrigger value="overview">Overview</TabsTrigger>
                 {kgEnabled ? <TabsTrigger value="analytics">Analytics</TabsTrigger> : null}
-            </TabsList>
+            </ScrollableTabsList>
 
             <TabsContent
                 className="mt-3 flex-1 overflow-auto"

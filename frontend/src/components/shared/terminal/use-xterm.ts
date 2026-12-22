@@ -14,6 +14,7 @@ import { isMac } from '@/lib/utils/platform';
 
 import { getTerminalTheme, isDarkMode, TERMINAL_OPTIONS } from './terminal-config';
 import { SAFE_PROTOCOLS } from './terminal-sanitizer';
+import { attachTerminalTouchScroll, isTerminalAtBottom } from './touch-scroll';
 
 const FLOW_CONTROL_CHUNK_SIZE = 64 * 1024;
 const DEBOUNCE_DELAY = 150;
@@ -22,6 +23,7 @@ const TOOLTIP_CLASS = 'terminal-link-tooltip';
 export interface UseXtermResult {
     clear: () => void;
     containerRef: React.RefObject<HTMLDivElement | null>;
+    isAtBottom: boolean;
     isReady: boolean;
     scrollToBottom: () => void;
     searchAddon: null | SearchAddon;
@@ -47,7 +49,9 @@ export function useXterm({ theme }: { theme: 'dark' | 'light' | 'system' }): Use
     const terminalRef = useRef<null | Terminal>(null);
     const writeTokenRef = useRef(0);
     const themeRef = useRef(theme);
+    const isAtBottomRef = useRef(true);
     const [isReady, setIsReady] = useState(false);
+    const [isAtBottom, setIsAtBottom] = useState(true);
     const [searchAddon, setSearchAddon] = useState<null | SearchAddon>(null);
 
     useEffect(() => {
@@ -83,6 +87,8 @@ export function useXterm({ theme }: { theme: 'dark' | 'light' | 'system' }): Use
     const scrollToBottom = useCallback(() => {
         try {
             terminalRef.current?.scrollToBottom();
+            isAtBottomRef.current = true;
+            setIsAtBottom(true);
         } catch (error: unknown) {
             Log.error('Terminal scrollToBottom failed:', error);
         }
@@ -96,6 +102,8 @@ export function useXterm({ theme }: { theme: 'dark' | 'light' | 'system' }): Use
         }
 
         let mounted = true;
+        let detachTouchScroll: (() => void) | null = null;
+        let scrollDisposable: null | { dispose: () => void } = null;
 
         const terminal = new Terminal({
             ...TERMINAL_OPTIONS,
@@ -159,6 +167,10 @@ export function useXterm({ theme }: { theme: 'dark' | 'light' | 'system' }): Use
             try {
                 if (container.offsetHeight > 0) {
                     fitAddon.fit();
+
+                    const atBottom = isTerminalAtBottom(terminal);
+                    isAtBottomRef.current = atBottom;
+                    setIsAtBottom(atBottom);
                 }
             } catch (error: unknown) {
                 Log.error('Terminal fit failed:', error);
@@ -186,6 +198,12 @@ export function useXterm({ theme }: { theme: 'dark' | 'light' | 'system' }): Use
 
             try {
                 terminal.open(container);
+                detachTouchScroll = attachTerminalTouchScroll(container, terminal);
+                scrollDisposable = terminal.onScroll(() => {
+                    const atBottom = isTerminalAtBottom(terminal);
+                    isAtBottomRef.current = atBottom;
+                    setIsAtBottom(atBottom);
+                });
                 resizeObserver.observe(container);
                 safeFit();
                 setSearchAddon(search);
@@ -205,6 +223,8 @@ export function useXterm({ theme }: { theme: 'dark' | 'light' | 'system' }): Use
 
             removeLinkTooltip(container);
             resizeObserver.disconnect();
+            scrollDisposable?.dispose();
+            detachTouchScroll?.();
 
             for (const d of disposables) {
                 try {
@@ -267,7 +287,7 @@ export function useXterm({ theme }: { theme: 'dark' | 'light' | 'system' }): Use
         }
     }, [theme]);
 
-    return { clear, containerRef, isReady, scrollToBottom, searchAddon, write };
+    return { clear, containerRef, isAtBottom, isReady, scrollToBottom, searchAddon, write };
 }
 
 /**

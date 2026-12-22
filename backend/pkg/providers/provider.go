@@ -101,7 +101,7 @@ type FlowProvider interface {
 
 	GetTaskTitle(ctx context.Context, input string) (string, error)
 	GenerateSubtasks(ctx context.Context, taskID int64) ([]tools.SubtaskInfo, error)
-	RefineSubtasks(ctx context.Context, taskID int64) ([]tools.SubtaskInfo, error)
+	RefineSubtasks(ctx context.Context, taskID int64) ([]tools.SubtaskInfoPatch, error)
 	GetTaskResult(ctx context.Context, taskID int64) (*tools.TaskResult, error)
 
 	PrepareAgentChain(ctx context.Context, taskID, subtaskID int64) (int64, error)
@@ -144,6 +144,11 @@ type flowProvider struct {
 	embedder       embeddings.Embedder
 	graphitiClient *graphiti.Client
 
+	// Graphiti ingestion batching and durable outbox (see graphiti_batcher.go).
+	graphitiBatchOnce sync.Once
+	graphitiBatches   *graphitiBatcher
+	graphitiOutboxMx  sync.Mutex
+
 	flowID int64
 	userID int64
 	// flowInput is the initial request. It only steers the skill catalogue, so
@@ -176,6 +181,11 @@ type flowProvider struct {
 
 	summarizerCache *lru.Cache[[32]byte, string]
 
+	// The flow blackboard keeps a bounded trail of tool observations so fresh or
+	// parallel workers of the same flow share what was found without sharing a chain.
+	blackboardOnce sync.Once
+	blackboard     *flowBlackboard
+
 	// contextWindowKnowledge holds what context-window rejections taught about the
 	// backend, per agent type (see performer_context_window.go): the model's context
 	// window and the agent's configured generation budget. Every subsequent call of
@@ -184,6 +194,10 @@ type flowProvider struct {
 
 	maxGACallsLimit int
 	maxLACallsLimit int
+
+	subtaskBudgetEnabled bool
+	subtaskBudgetFactor  int
+	subtaskBudgetTypes   string
 
 	// Closure enforcement: a close verdict is only a signal, verified in two
 	// stages (a deterministic idle-on-evidence check, then an adversarial
@@ -194,6 +208,38 @@ type flowProvider struct {
 	closeVerifyMinIdle int
 	closeVerifyCritic  bool
 	buildMonitor       executionMonitorBuilder
+
+	// Closure state is kept per subtask (not per chain), so close signals and
+	// critic verdicts survive a new chain of the same subtask.
+	closureMx     sync.Mutex
+	closureStates map[string]closureState
+
+	// Harness control-loop events are persisted in harness_events so closure
+	// rejections, timings and observer escalations stay measurable. Nil disables
+	// the sink (unit tests).
+	harnessEvents harnessEventSink
+
+	// Progress watchdog: detects a chain that is busy locally without advancing
+	// the engagement, nudges once, then asks the adviser. It never stops a chain
+	// by itself; only two consecutive ABORT verdicts do, through the closure path.
+	progressWatchdogEnabled  bool
+	progressStallCalls       int
+	progressLocalRepeatLimit int
+	progressBudgetFactor     int
+	progressAdviserEnabled   bool
+	adviserAbortLimit        int
+
+	// Explicit context enrichment is opt-in and capped per subtask and per flow,
+	// so an agent cannot turn advice calls into an open-ended enricher loop.
+	enricherMx            sync.Mutex
+	enricherFlowCount     int
+	enricherSubtaskCounts map[string]int
+
+	// The progress observer is kept per subtask (not per chain), so its stall
+	// window, escalation counters and thresholds survive a new chain of the same
+	// subtask and are shared by its nested delegations.
+	observerMx sync.Mutex
+	observers  map[string]*progressWatchdog
 
 	clm *clmVerifier // nil unless CLM_VERIFIER_ENABLED; see clm_verifier.go
 
@@ -480,7 +526,7 @@ func (fp *flowProvider) GenerateSubtasks(ctx context.Context, taskID int64) ([]t
 	return subtasks, nil
 }
 
-func (fp *flowProvider) RefineSubtasks(ctx context.Context, taskID int64) ([]tools.SubtaskInfo, error) {
+func (fp *flowProvider) RefineSubtasks(ctx context.Context, taskID int64) ([]tools.SubtaskInfoPatch, error) {
 	ctx, span := obs.Observer.NewSpan(ctx, obs.SpanKindInternal, "providers.flowProvider.RefineSubtasks")
 	defer span.End()
 
@@ -505,6 +551,7 @@ func (fp *flowProvider) RefineSubtasks(ctx context.Context, taskID int64) ([]too
 			"Tasks":             tasksInfo.Tasks,
 			"PlannedSubtasks":   subtasksInfo.Planned,
 			"CompletedSubtasks": subtasksInfo.Completed,
+			"Blackboard":        fp.flowBoard().Summary(blackboardDefaultBytes),
 		},
 		"system": {
 			"SubtaskPatchToolName":    tools.SubtaskPatchToolName,
@@ -744,7 +791,7 @@ func (fp *flowProvider) PrepareAgentChain(ctx context.Context, taskID, subtaskID
 	}
 
 	msgChainID, _, err := fp.restoreChain(
-		ctx, &taskID, &subtaskID, optAgentType, msgChainType, systemAgentTmpl, subtask.Description,
+		ctx, &taskID, &subtaskID, optAgentType, msgChainType, systemAgentTmpl, subtask.Description, nil,
 	)
 	if err != nil {
 		logger.WithError(err).Error("failed to restore primary agent msg chain")
@@ -769,6 +816,8 @@ func (fp *flowProvider) PerformAgentChain(ctx context.Context, taskID, subtaskID
 		"subtask_id":   subtaskID,
 		"msg_chain_id": msgChainID,
 	})
+
+	ctx = fp.withSubtaskLedger(ctx, &subtaskID)
 
 	msgChain, err := fp.db.GetMsgChain(ctx, msgChainID)
 	if err != nil {

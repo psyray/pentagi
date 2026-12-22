@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 const xterm = vi.hoisted(() => {
@@ -8,7 +8,11 @@ const xterm = vi.hoisted(() => {
             state.visible = '';
         },
         clearCount: 0,
-        scrollToBottom() {},
+        isAtBottom: true,
+        scrollToBottom() {
+            state.scrollToBottomCount += 1;
+        },
+        scrollToBottomCount: 0,
         visible: '',
         write(chunk: string) {
             state.visible += chunk;
@@ -22,6 +26,7 @@ vi.mock('./use-xterm', () => ({
     useXterm: () => ({
         clear: xterm.clear,
         containerRef: { current: null },
+        isAtBottom: xterm.isAtBottom,
         isReady: true,
         scrollToBottom: xterm.scrollToBottom,
         searchAddon: null,
@@ -53,6 +58,8 @@ const visibleLines = () => {
 const reset = () => {
     xterm.visible = '';
     xterm.clearCount = 0;
+    xterm.isAtBottom = true;
+    xterm.scrollToBottomCount = 0;
 };
 
 describe('Terminal incremental writer', () => {
@@ -91,5 +98,27 @@ describe('Terminal incremental writer', () => {
         rerender(<Terminal logs={['drop-1', 'drop-3']} />);
 
         expect(visibleLines()).toEqual(['drop-1', 'drop-3']);
+    });
+
+    it('keeps the reading position and offers a jump when logs arrive while scrolled up', async () => {
+        reset();
+        const { rerender } = render(<Terminal logs={['line-0']} />);
+        const scrollsBefore = xterm.scrollToBottomCount;
+
+        xterm.isAtBottom = false;
+        rerender(<Terminal logs={['line-0', 'line-1']} />);
+
+        expect(xterm.scrollToBottomCount).toBe(scrollsBefore);
+
+        const jump = await screen.findByRole('button', { name: 'Jump to latest logs' });
+
+        expect(jump).toHaveTextContent('Jump to latest (1)');
+
+        fireEvent.click(jump);
+
+        expect(xterm.scrollToBottomCount).toBe(scrollsBefore + 1);
+        await waitFor(() =>
+            expect(screen.queryByRole('button', { name: 'Jump to latest logs' })).not.toBeInTheDocument(),
+        );
     });
 });

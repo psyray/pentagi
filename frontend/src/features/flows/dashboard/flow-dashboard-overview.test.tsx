@@ -12,9 +12,14 @@ const stats = {
     totalUsageOut: 500,
 };
 
+vi.mock('@/providers/flow-provider', () => ({
+    useFlow: () => ({ flowData: { tasks: [] }, flowStatus: undefined }),
+}));
+
 vi.mock('@apollo/client/react', () => ({
     useQuery: () => ({
         data: {
+            flowExecutionStats: { tasks: [] },
             flowStatsByFlow: { totalAssistantsCount: 3, totalSubtasksCount: 2, totalTasksCount: 42 },
             toolcallsStatsByFlow: { totalCount: 7, totalDurationSeconds: 60 },
             toolcallsStatsByFunctionForFlow: [
@@ -40,6 +45,7 @@ vi.mock('@apollo/client/react', () => ({
             usageStatsByModelAgentsForFlow: [],
         },
         ...query.state,
+        refetch: () => {},
     }),
 }));
 

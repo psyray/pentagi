@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ScrollableTabsList } from '@/components/ui/scrollable-tabs-list';
+import { Tabs, TabsContent, TabsTrigger } from '@/components/ui/tabs';
 import {
     FlowDashboardArtifacts,
     FlowDashboardAttackSurface,
@@ -28,12 +29,12 @@ function FlowDashboardAnalytics({ flowId }: { flowId: string }) {
             onValueChange={setTab}
             value={tab}
         >
-            <TabsList className="flex w-fit">
+            <ScrollableTabsList>
                 <TabsTrigger value="main">Main Attack Chain</TabsTrigger>
                 <TabsTrigger value="action">Action Chain</TabsTrigger>
                 <TabsTrigger value="infra">Infrastructure</TabsTrigger>
                 <TabsTrigger value="privesc">Priv Esc Chain</TabsTrigger>
-            </TabsList>
+            </ScrollableTabsList>
 
             <TabsContent
                 className="mt-3 flex-1 overflow-auto pr-1"

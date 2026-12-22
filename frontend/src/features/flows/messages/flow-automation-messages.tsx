@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Inbox, ListFilter, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { useSearchParams } from 'react-router-dom';
 import { useDebouncedCallback } from 'use-debounce';
 import { z } from 'zod';
 
@@ -48,6 +49,9 @@ function FlowAutomationMessages({ className }: FlowAutomationMessagesProps) {
     const { flowData, flowId, flowStatus, stopAutomation, submitAutomationMessage } = useFlow();
 
     const logs = useMemo(() => flowData?.messageLogs ?? [], [flowData?.messageLogs]);
+    const subtasks = useMemo(() => (flowData?.tasks ?? []).flatMap((task) => task.subtasks ?? []), [flowData?.tasks]);
+    const [searchParams] = useSearchParams();
+    const subtaskParam = searchParams.get('subtask');
 
     const [debouncedSearchValue, setDebouncedSearchValue] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -61,12 +65,30 @@ function FlowAutomationMessages({ className }: FlowAutomationMessagesProps) {
         flowId ? loadAutomationViewState(flowId) : emptyAutomationViewState,
     );
     const [loadedFlowId, setLoadedFlowId] = useState(flowId);
+    const [focusedSubtask, setFocusedSubtask] = useState<null | string>(null);
     const positionedFlowIdRef = useRef<null | string>(null);
 
     if (flowId !== loadedFlowId) {
         setLoadedFlowId(flowId);
         setViewState(flowId ? loadAutomationViewState(flowId) : emptyAutomationViewState);
+        setFocusedSubtask(null);
         positionedFlowIdRef.current = null;
+    }
+
+    if (
+        flowId &&
+        subtaskParam &&
+        subtaskParam !== focusedSubtask &&
+        subtasks.some((subtask) => subtask.id === subtaskParam)
+    ) {
+        setFocusedSubtask(subtaskParam);
+        setViewState((prev) => ({
+            ...prev,
+            expandedSubtasks: prev.expandedSubtasks.includes(subtaskParam)
+                ? prev.expandedSubtasks
+                : [...prev.expandedSubtasks, subtaskParam],
+            lastExpandedSubtaskId: subtaskParam,
+        }));
     }
 
     useEffect(() => {
@@ -157,8 +179,6 @@ function FlowAutomationMessages({ className }: FlowAutomationMessagesProps) {
         return filtered;
     }, [logs, debouncedSearchValue, filter]);
 
-    const subtasks = useMemo(() => (flowData?.tasks ?? []).flatMap((task) => task.subtasks ?? []), [flowData?.tasks]);
-
     const msgchains = useMemo(() => flowData?.msgchains ?? [], [flowData?.msgchains]);
 
     // Heavy content of the messages written outside a subtask, loaded with the flow (small set).
@@ -207,6 +227,21 @@ function FlowAutomationMessages({ className }: FlowAutomationMessagesProps) {
 
         return () => cancelAnimationFrame(frame);
     }, [flowId, viewState.lastExpandedSubtaskId, expandedSubtasks, items]);
+
+    // Deep link from the dashboards: expand and scroll the targeted subtask.
+    useEffect(() => {
+        if (!subtaskParam || focusedSubtask !== subtaskParam) {
+            return;
+        }
+
+        const frame = requestAnimationFrame(() => {
+            document
+                .querySelector(`[data-subtask-id="${CSS.escape(subtaskParam)}"]`)
+                ?.scrollIntoView({ block: 'start' });
+        });
+
+        return () => cancelAnimationFrame(frame);
+    }, [expandedSubtasks, focusedSubtask, items, subtaskParam]);
 
     const setSubtaskOpen = (subtaskId: string, open: boolean) => {
         setViewState((prev) => ({

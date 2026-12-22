@@ -72,14 +72,14 @@ func (m *capturingModel) Call(context.Context, string, ...llms.CallOption) (stri
 // wrapperPaths drives both wrappers with the same input, keyed by the shape of the call.
 var wrapperPaths = []struct {
 	name string
-	call func(prv Provider, model *capturingModel, input string, options ...llms.CallOption) error
+	call func(prv Provider, model llms.Model, input string, options ...llms.CallOption) error
 }{
-	{"a single prompt", func(prv Provider, model *capturingModel, input string, options ...llms.CallOption) error {
+	{"a single prompt", func(prv Provider, model llms.Model, input string, options ...llms.CallOption) error {
 		_, err := WrapGenerateFromSinglePrompt(
 			context.Background(), prv, pconfig.OptionsTypeSimple, model, input, options...)
 		return err
 	}},
-	{"a chain", func(prv Provider, model *capturingModel, input string, options ...llms.CallOption) error {
+	{"a chain", func(prv Provider, model llms.Model, input string, options ...llms.CallOption) error {
 		_, err := WrapGenerateContent(
 			context.Background(), prv, pconfig.OptionsTypeSimple, model.GenerateContent,
 			[]llms.MessageContent{llms.TextParts(llms.ChatMessageTypeHuman, input)}, options...)
@@ -169,6 +169,46 @@ func TestWrapper_WrapGenerate_RefusesAChainThatCannotFit(t *testing.T) {
 			var windowErr *ContextWindowError
 			require.ErrorAs(t, err, &windowErr)
 			assert.Zero(t, model.calls, "the vendor must not be called with a chain that cannot fit")
+		})
+	}
+}
+
+// rateLimitedModel simulates a provider that rejects a few requests with a 429
+// before serving the next one; used to prove the wrapper retries without a
+// fatal error.
+type rateLimitedModel struct {
+	calls    int
+	failures int
+}
+
+func (m *rateLimitedModel) GenerateContent(
+	_ context.Context, _ []llms.MessageContent, _ ...llms.CallOption,
+) (*llms.ContentResponse, error) {
+	m.calls++
+	if m.calls <= m.failures {
+		return nil, errors.New("API returned unexpected status code: 429: too many requests; Retry-After: 1")
+	}
+
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: "ok"}}}, nil
+}
+
+func (m *rateLimitedModel) Call(context.Context, string, ...llms.CallOption) (string, error) {
+	panic("the wrappers only call GenerateContent")
+}
+
+func TestWrapper_WrapGenerate_RetriesRateLimitedResponses(t *testing.T) {
+	t.Parallel()
+
+	for _, path := range wrapperPaths {
+		t.Run(path.name, func(t *testing.T) {
+			t.Parallel()
+
+			prv := &catalogProvider{model: "gpt-4o", prefix: "gpt-4o", models: catalogue()}
+			model := &rateLimitedModel{failures: 2}
+			err := path.call(prv, model, "hi", llms.WithMaxTokens(16))
+
+			require.NoError(t, err)
+			assert.Equal(t, 3, model.calls, "two 429 rejections are retried before success")
 		})
 	}
 }

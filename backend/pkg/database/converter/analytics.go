@@ -358,6 +358,59 @@ func SumFinishedToolcallsDurationForSubtask(toolcalls []database.Toolcall, subta
 	return total
 }
 
+// ========== Agent and Toolcall Attribution ==========
+
+// AgentTypesForSubtask returns the distinct agent types that ran for a subtask,
+// in the order they first appeared in the flow's msgchains.
+func AgentTypesForSubtask(msgchains []database.Msgchain, subtaskID int64) []model.AgentType {
+	seen := make(map[database.MsgchainType]bool)
+	types := make([]model.AgentType, 0)
+
+	for _, mc := range msgchains {
+		if !mc.SubtaskID.Valid || mc.SubtaskID.Int64 != subtaskID || seen[mc.Type] {
+			continue
+		}
+
+		seen[mc.Type] = true
+		types = append(types, model.AgentType(mc.Type))
+	}
+
+	return types
+}
+
+// LastToolcallForSubtask returns the toolcall to surface for a subtask: the most
+// recent still-running or received one when present, otherwise the most recent
+// toolcall of any status.
+func LastToolcallForSubtask(toolcalls []database.Toolcall, subtaskID int64) *database.Toolcall {
+	var active *database.Toolcall
+	var last *database.Toolcall
+
+	for i := range toolcalls {
+		tc := &toolcalls[i]
+		if !tc.SubtaskID.Valid || tc.SubtaskID.Int64 != subtaskID {
+			continue
+		}
+
+		if last == nil || tc.CreatedAt.Time.After(last.CreatedAt.Time) ||
+			(tc.CreatedAt.Time.Equal(last.CreatedAt.Time) && tc.ID > last.ID) {
+			last = tc
+		}
+
+		if tc.Status == database.ToolcallStatusRunning || tc.Status == database.ToolcallStatusReceived {
+			if active == nil || tc.CreatedAt.Time.After(active.CreatedAt.Time) ||
+				(tc.CreatedAt.Time.Equal(active.CreatedAt.Time) && tc.ID > active.ID) {
+				active = tc
+			}
+		}
+	}
+
+	if active != nil {
+		return active
+	}
+
+	return last
+}
+
 // ========== Hierarchical Stats Building ==========
 
 // BuildFlowExecutionStats builds hierarchical execution statistics for a flow
@@ -372,9 +425,11 @@ func BuildFlowExecutionStats(flowID int64, flowTitle string, tasks []database.Ge
 			ID:        s.ID,
 			TaskID:    s.TaskID,
 			Title:     s.Title,
-			Status:    s.Status,
-			CreatedAt: s.CreatedAt,
-			UpdatedAt: s.UpdatedAt,
+			Status:        s.Status,
+			CreatedAt:     s.CreatedAt,
+			UpdatedAt:     s.UpdatedAt,
+			Type:          s.Type,
+			BudgetSeconds: s.BudgetSeconds,
 		})
 	}
 
@@ -412,6 +467,7 @@ func BuildFlowExecutionStats(flowID int64, flowTitle string, tasks []database.Ge
 		toolcall := database.Toolcall{
 			ID:              tc.ID,
 			Status:          tc.Status,
+			Name:            tc.Name,
 			FlowID:          tc.FlowID,
 			TaskID:          tc.TaskID,
 			SubtaskID:       tc.SubtaskID,
@@ -444,6 +500,7 @@ func BuildFlowExecutionStats(flowID int64, flowTitle string, tasks []database.Ge
 	for _, taskRow := range tasks {
 		task := database.Task{
 			ID:        taskRow.ID,
+			Status:    taskRow.Status,
 			Title:     taskRow.Title,
 			CreatedAt: taskRow.CreatedAt,
 			UpdatedAt: taskRow.UpdatedAt,
@@ -468,13 +525,47 @@ func BuildFlowExecutionStats(flowID int64, flowTitle string, tasks []database.Ge
 			usageIn, usageOut, usageCacheIn, usageCacheOut, costIn, costOut := SumMsgchainUsageForSubtask(mcs, subtask.ID)
 			subAgentsCount := CountSubAgentsForSubtask(mcs, subtask.ID)
 
+			var budgetSeconds *int
+			if subtask.BudgetSeconds.Valid {
+				budget := int(subtask.BudgetSeconds.Int32)
+				budgetSeconds = &budget
+			}
+
+			var lastToolcallName *string
+			var lastToolcallStatus *model.ToolCallStatus
+			var lastActivityAt *time.Time
+
+			if lastToolcall := LastToolcallForSubtask(tcs, subtask.ID); lastToolcall != nil {
+				name := lastToolcall.Name
+				lastToolcallName = &name
+				status := model.ToolCallStatus(lastToolcall.Status)
+				lastToolcallStatus = &status
+
+				if lastToolcall.UpdatedAt.Valid {
+					at := lastToolcall.UpdatedAt.Time
+					lastActivityAt = &at
+				} else if lastToolcall.CreatedAt.Valid {
+					at := lastToolcall.CreatedAt.Time
+					lastActivityAt = &at
+				}
+			}
+
 			subtaskStats = append(subtaskStats, &model.SubtaskExecutionStats{
 				SubtaskID:                     subtask.ID,
 				SubtaskTitle:                  subtask.Title,
+				Status:                        model.StatusType(subtask.Status),
+				Type:                          database.NullStringToPtrString(subtask.Type),
+				CreatedAt:                     subtask.CreatedAt.Time,
+				UpdatedAt:                     subtask.UpdatedAt.Time,
+				BudgetSeconds:                 budgetSeconds,
 				TotalDurationSeconds:          duration,
 				TotalToolcallsCount:           count,
 				TotalToolcallsDurationSeconds: toolcallsDuration,
 				SubAgentsCount:                subAgentsCount,
+				AgentTypes:                    AgentTypesForSubtask(mcs, subtask.ID),
+				LastToolcallName:              lastToolcallName,
+				LastToolcallStatus:            lastToolcallStatus,
+				LastActivityAt:                lastActivityAt,
 				TotalUsageIn:                  int(usageIn),
 				TotalUsageOut:                 int(usageOut),
 				TotalUsageCacheIn:             int(usageCacheIn),
@@ -494,6 +585,9 @@ func BuildFlowExecutionStats(flowID int64, flowTitle string, tasks []database.Ge
 		taskStats = append(taskStats, &model.TaskExecutionStats{
 			TaskID:                        task.ID,
 			TaskTitle:                     task.Title,
+			Status:                        model.StatusType(taskRow.Status),
+			CreatedAt:                     taskRow.CreatedAt.Time,
+			UpdatedAt:                     taskRow.UpdatedAt.Time,
 			TotalDurationSeconds:          taskDuration,
 			TotalToolcallsCount:           taskCount,
 			TotalToolcallsDurationSeconds: taskToolcallsDuration,
@@ -513,6 +607,7 @@ func BuildFlowExecutionStats(flowID int64, flowTitle string, tasks []database.Ge
 	for i, t := range tasks {
 		tasksInternal[i] = database.Task{
 			ID:        t.ID,
+			Status:    t.Status,
 			Title:     t.Title,
 			CreatedAt: t.CreatedAt,
 			UpdatedAt: t.UpdatedAt,

@@ -260,7 +260,7 @@ function FlowShellTerminal({ className, flowId, onActivate, onExit, ref, termina
                 onClick={() => (onActivate ? onActivate() : focus())}
             >
                 <div
-                    className="size-full"
+                    className="size-full touch-none overscroll-contain"
                     ref={containerRef}
                     style={{ contain: 'strict' }}
                 />

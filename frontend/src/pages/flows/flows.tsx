@@ -1,10 +1,10 @@
 import type { ColumnDef } from '@tanstack/react-table';
 
 import { useMutation } from '@apollo/client/react';
-import { Ellipsis, Eye, GitFork, Pause, Pencil, PencilLine, Plus, Star, Trash } from 'lucide-react';
+import { Ellipsis, Eye, FolderKanban, GitFork, Pause, Pencil, PencilLine, Plus, Star, Trash } from 'lucide-react';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import { FlowStatusIcon } from '@/components/icons/flow-status-icon';
@@ -19,6 +19,7 @@ import ConfirmationDialog from '@/components/shared/confirmation-dialog';
 import { ErrorState } from '@/components/shared/error-state';
 import { InlineEditInput } from '@/components/shared/inline-edit';
 import { LoadingState } from '@/components/shared/loading-state';
+import { ProjectBadge } from '@/components/shared/project-visuals';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
@@ -35,14 +36,23 @@ import { Spinner } from '@/components/ui/spinner';
 import { Toggle } from '@/components/ui/toggle';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { FlowProviderLabel } from '@/features/flows/flow-provider-label';
+import { FlowProjectsDialog } from '@/features/flows/projects/flow-projects-dialog';
+import { ProjectFilter } from '@/features/flows/projects/project-filter';
+import { ProjectManagerDialog } from '@/features/flows/projects/project-manager-dialog';
+import {
+    filterFlowsByProjects,
+    parseProjectFilter,
+    UNGROUPED_PROJECT_FILTER,
+} from '@/features/flows/projects/projects-filter';
 import { RenameFlowDocument, ResultType, StatusType, type TerminalFragmentFragment } from '@/graphql/types';
 import { useIsOwnFlow } from '@/hooks/use-is-own-flow';
 import { useTableState } from '@/hooks/use-table-state';
 import { routes } from '@/lib/routes';
-import { mergeHrefWithSearchParams } from '@/lib/url-params';
+import { getLatestSearchParams, mergeHrefWithSearchParams } from '@/lib/url-params';
 import { formatTableDate } from '@/lib/utils/format';
 import { useFavorites } from '@/providers/favorites-provider';
 import { type Flow, useFlows } from '@/providers/flows-provider';
+import { useProjects } from '@/providers/projects-provider';
 import { useProviders } from '@/providers/providers-provider';
 
 const statusConfig: Record<
@@ -74,12 +84,16 @@ const statusConfig: Record<
 function Flows() {
     const navigate = useNavigate();
     const location = useLocation();
+    const [searchParams, setSearchParams] = useSearchParams();
     const { deleteFlow, finishFlow, flows, flowsError, isLoading, refetch } = useFlows();
     const { canToggleFavorite, isFavoriteFlow, toggleFavoriteFlow } = useFavorites();
+    const { projects } = useProjects();
     const { providers } = useProviders();
     const isOwnFlow = useIsOwnFlow();
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
     const [deletingFlow, setDeletingFlow] = useState<Flow | null>(null);
+    const [isProjectManagerOpen, setIsProjectManagerOpen] = useState(false);
+    const [projectsFlow, setProjectsFlow] = useState<Flow | null>(null);
     const [finishingFlowIds, setFinishingFlowIds] = useState<Set<string>>(new Set());
     const [deletingFlowIds, setDeletingFlowIds] = useState<Set<string>>(new Set());
     const [editingFlowId, setEditingFlowId] = useState<null | string>(null);
@@ -87,6 +101,35 @@ function Flows() {
     const [renameFlowMutation, { loading: isRenameLoading }] = useMutation(RenameFlowDocument);
 
     const { filter, pageIndex: currentPage, setFilter, setPage: handlePageChange } = useTableState();
+    const selectedProjectIds = useMemo(() => parseProjectFilter(searchParams), [searchParams]);
+    const visibleFlows = useMemo(() => filterFlowsByProjects(flows, selectedProjectIds), [flows, selectedProjectIds]);
+    const newFlowHref = useMemo(() => {
+        if (selectedProjectIds.length === 1 && selectedProjectIds[0] !== UNGROUPED_PROJECT_FILTER) {
+            return `${routes.newFlow}?project=${encodeURIComponent(selectedProjectIds[0] ?? '')}`;
+        }
+
+        return routes.newFlow;
+    }, [selectedProjectIds]);
+
+    const handleProjectFilterChange = useCallback(
+        (ids: string[]) => {
+            setSearchParams((previous) => {
+                const next = getLatestSearchParams(previous);
+
+                next.delete('project');
+                next.delete('projects');
+                next.delete('page');
+                ids.forEach((id) => next.append('project', id));
+
+                return next;
+            });
+        },
+        [setSearchParams],
+    );
+
+    const handleProjectsDialogOpen = useCallback((flow: Flow) => {
+        setProjectsFlow(flow);
+    }, []);
 
     const handleFlowOpen = useCallback(
         (flowId: string) => {
@@ -226,6 +269,45 @@ function Flows() {
                 meta: { searchable: true },
                 minSize: 200,
                 size: 240,
+            },
+            {
+                accessorFn: (row) => (row.projects ?? []).map((project) => project.name).join(' '),
+                cell: ({ row }) => {
+                    const flowProjects = row.original.projects ?? [];
+
+                    if (flowProjects.length === 0) {
+                        return <span className="text-muted-foreground text-sm">No project</span>;
+                    }
+
+                    return (
+                        <div className="flex flex-wrap items-center gap-1">
+                            {flowProjects.slice(0, 2).map((project) => (
+                                <ProjectBadge
+                                    key={project.id}
+                                    project={project}
+                                />
+                            ))}
+                            {flowProjects.length > 2 && <Badge variant="outline">+{flowProjects.length - 2}</Badge>}
+                        </div>
+                    );
+                },
+                header: ({ column }) => (
+                    <DataTableColumnHeader
+                        column={column}
+                        title="Projects"
+                    />
+                ),
+                id: 'projects',
+                maxSize: 280,
+                meta: { searchable: true },
+                minSize: 120,
+                size: 180,
+                sortingFn: (rowA, rowB) => {
+                    const namesA = (rowA.original.projects ?? []).map((project) => project.name).join(', ');
+                    const namesB = (rowB.original.projects ?? []).map((project) => project.name).join(', ');
+
+                    return namesA.localeCompare(namesB);
+                },
             },
             {
                 accessorKey: 'status',
@@ -445,6 +527,10 @@ function Flows() {
                                         <PencilLine className="size-3" />
                                         Rename
                                     </DropdownMenuItem>
+                                    <DropdownMenuItem onClick={() => handleProjectsDialogOpen(flow)}>
+                                        <FolderKanban />
+                                        Projects...
+                                    </DropdownMenuItem>
                                     {isRunning && (
                                         <DropdownMenuItem
                                             disabled={finishingFlowIds.has(flow.id)}
@@ -507,6 +593,7 @@ function Flows() {
             handleFlowRenameCancel,
             handleFlowRenameSave,
             handleFlowRenameStart,
+            handleProjectsDialogOpen,
             isFavoriteFlow,
             isRenameLoading,
             toggleFavoriteFlow,
@@ -535,6 +622,10 @@ function Flows() {
                     <ContextMenuItem onClick={() => handleFlowRenameStart(flow)}>
                         <Pencil />
                         Rename
+                    </ContextMenuItem>
+                    <ContextMenuItem onClick={() => handleProjectsDialogOpen(flow)}>
+                        <FolderKanban />
+                        Projects...
                     </ContextMenuItem>
 
                     {isRunning && (
@@ -565,6 +656,7 @@ function Flows() {
             handleFlowFinish,
             handleFlowOpen,
             handleFlowRenameStart,
+            handleProjectsDialogOpen,
             isFavoriteFlow,
             toggleFavoriteFlow,
         ],
@@ -586,9 +678,15 @@ function Flows() {
             </AppHeaderContent>
             <AppHeaderActions>
                 <AppHeaderAction
+                    icon={<FolderKanban />}
+                    label="Projects"
+                    onClick={() => setIsProjectManagerOpen(true)}
+                    variant="outline"
+                />
+                <AppHeaderAction
                     icon={<Plus />}
                     label="New Flow"
-                    onClick={() => navigate(routes.newFlow)}
+                    onClick={() => navigate(newFlowHref)}
                     variant="secondary"
                 />
             </AppHeaderActions>
@@ -657,9 +755,17 @@ function Flows() {
         <>
             {pageHeader}
             <div className="flex flex-col gap-4 p-4 pt-0">
+                <div className="flex flex-wrap items-center gap-2">
+                    <ProjectFilter
+                        onChange={handleProjectFilterChange}
+                        projects={projects}
+                        selectedIds={selectedProjectIds}
+                    />
+                </div>
+
                 <DataTable<Flow>
                     columns={columns}
-                    data={flows}
+                    data={visibleFlows}
                     empty={{ entityName: 'flows' }}
                     filterPlaceholder="Filter flows..."
                     filterValue={filter}
@@ -681,6 +787,16 @@ function Flows() {
                     isOpen={isDeleteDialogOpen}
                     itemName={deletingFlow?.title}
                     itemType="flow"
+                />
+
+                <FlowProjectsDialog
+                    flow={projectsFlow}
+                    onClose={() => setProjectsFlow(null)}
+                />
+
+                <ProjectManagerDialog
+                    onOpenChange={setIsProjectManagerOpen}
+                    open={isProjectManagerOpen}
                 />
             </div>
         </>

@@ -1937,3 +1937,50 @@ func TestChainSummary_SummarizeChain_RepairsADanglingToolCall(t *testing.T) {
 	}}}
 	assert.Equal(t, want, out[2], "the unanswered tool call gains a fallback response")
 }
+
+func TestChainSummary_SummarizeChain_SkipWhenWithinBudget_LeavesAFittingChainAndBatchesAnOverflow(t *testing.T) {
+	cfg := SummarizerConfig{
+		PreserveLast:         true,
+		LastSecBytes:         100_000,
+		UseQA:                true,
+		MaxQASections:        10,
+		MaxQABytes:           100_000,
+		MaxBPBytes:           50_000,
+		KeepQASections:       1,
+		SkipWhenWithinBudget: true,
+	}
+
+	under := []*cast.ChainSection{
+		chainSummaryFirst(chainSummaryQA("Question 1", "Answer 1")),
+		chainSummaryQA("Question 2", "Answer 2"),
+	}
+	underIn := (&cast.ChainAST{Sections: under}).Messages()
+	underRec := &chainSummaryRecorder{}
+	underOut, err := NewSummarizer(cfg).SummarizeChain(t.Context(), underRec.handle, underIn, cast.ToolCallIDTemplate)
+	require.NoError(t, err)
+	assert.Empty(t, underRec.sent(), "a chain that fits its budget calls no summarizer")
+	assert.Equal(t, chainSummaryJSON(t, underIn), chainSummaryJSON(t, underOut))
+
+	over := []*cast.ChainSection{
+		chainSummaryFirst(chainSummaryQA("Question 1", chainSummaryPad("Answer 1: ", 40_000))),
+		chainSummaryQA("Question 2", chainSummaryPad("Answer 2: ", 40_000)),
+		chainSummaryQA("Question 3", chainSummaryPad("Answer 3: ", 40_000)),
+	}
+	overIn := (&cast.ChainAST{Sections: over}).Messages()
+	overRec := &chainSummaryRecorder{}
+	overOut, err := NewSummarizer(cfg).SummarizeChain(t.Context(), overRec.handle, overIn, cast.ToolCallIDTemplate)
+	require.NoError(t, err)
+	require.Len(t, overRec.sent(), 1, "the oldest sections collapse in one batch instead of one call each")
+	assert.Contains(t, overRec.sent()[0], "Answer 1:")
+	assert.NotContains(t, overRec.sent()[0], "Answer 3:")
+
+	got, err := cast.NewChainAST(overOut, false)
+	require.NoError(t, err)
+	chainSummaryVerifyAST(t, got)
+	assert.LessOrEqual(t, got.Size(), cfg.MaxQABytes, "the compacted chain fits its byte budget")
+
+	again, err := NewSummarizer(cfg).SummarizeChain(t.Context(), overRec.handle, overOut, cast.ToolCallIDTemplate)
+	require.NoError(t, err)
+	assert.Len(t, overRec.sent(), 1, "a second pass on the compacted chain calls nothing")
+	assert.Equal(t, chainSummaryJSON(t, overOut), chainSummaryJSON(t, again))
+}

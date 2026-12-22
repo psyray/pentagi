@@ -3,6 +3,7 @@ package providers
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"pentagi/pkg/database"
 	"pentagi/pkg/tools"
@@ -10,12 +11,44 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
+// isSetupLikeType reports whether a subtask type belongs to the setup family that
+// must not be re-planned once a setup has already run in the task.
+func isSetupLikeType(subtaskType string) bool {
+	switch strings.ToLower(strings.TrimSpace(subtaskType)) {
+	case "setup", "coding", "verification":
+		return true
+	default:
+		return false
+	}
+}
+
+// maxSetupLikeRuns is the number of finished or failed setup-like subtasks
+// after which the refiner must stop re-planning setup work. A first failed or
+// finished setup may legitimately be followed by one more attempt (for example
+// after an environment reset); a third attempt is the setup debt loop.
+const maxSetupLikeRuns = 2
+
+// setupRunsExhausted reports whether the task already used its setup attempts.
+func setupRunsExhausted(subtasks []database.Subtask) bool {
+	runs := 0
+	for _, st := range subtasks {
+		if (st.Status == database.SubtaskStatusFinished || st.Status == database.SubtaskStatusFailed) &&
+			isSetupLikeType(st.Type.String) {
+			runs++
+		}
+	}
+
+	return runs >= maxSetupLikeRuns
+}
+
 // applySubtaskOperations applies delta operations to the current planned subtasks
 // and returns the updated list of SubtaskInfoPatch. Operations are applied in order.
 // Returns an error if any operation has missing required fields.
 func applySubtaskOperations(
 	planned []database.Subtask,
 	patch tools.SubtaskPatch,
+	blockSetupReplan bool,
+	nextNewID int64,
 	logger *logrus.Entry,
 ) ([]tools.SubtaskInfoPatch, error) {
 	logger.WithFields(logrus.Fields{
@@ -24,7 +57,7 @@ func applySubtaskOperations(
 		"message":          patch.Message,
 	}).Debug("applying subtask operations")
 
-	patch = fixSubtaskPatch(planned, patch)
+	patch = fixSubtaskPatch(planned, patch, nextNewID)
 
 	// Convert database.Subtask to tools.SubtaskInfo with IDs
 	result := make([]tools.SubtaskInfoPatch, 0, len(planned))
@@ -71,8 +104,8 @@ func applySubtaskOperations(
 				opLogger.Error(err.Error())
 				return nil, err
 			}
-			if op.Title == "" && op.Description == "" && op.Type == "" && len(op.Evidence) == 0 && op.BudgetSeconds == 0 {
-				err := fmt.Errorf("operation %d: modify operation requires at least one field to change (title, description, type, evidence or budget_seconds)", i)
+			if op.Title == "" && op.Description == "" && op.Type == "" && len(op.Evidence) == 0 && op.BudgetSeconds == 0 && op.DependsOn == nil && op.ParallelGroup == "" {
+				err := fmt.Errorf("operation %d: modify operation requires at least one field to change (title, description, type, evidence, budget_seconds, depends_on or parallel_group)", i)
 				opLogger.Error(err.Error())
 				return nil, err
 			}
@@ -93,9 +126,12 @@ func applySubtaskOperations(
 			}
 			// "none" clears the value; an empty field leaves the existing one untouched.
 			if op.Type != "" {
-				if op.Type == tools.SubtaskMetadataNone {
+				switch {
+				case op.Type == tools.SubtaskMetadataNone:
 					result[idx].Type = ""
-				} else {
+				case blockSetupReplan && isSetupLikeType(op.Type) && !isSetupLikeType(result[idx].Type):
+					opLogger.WithField("type", op.Type).Warn("a setup-like subtask already ran in this task, refusing to retype a subtask as setup-like")
+				default:
 					result[idx].Type = op.Type
 				}
 			}
@@ -104,6 +140,16 @@ func applySubtaskOperations(
 			}
 			if op.BudgetSeconds > 0 {
 				result[idx].BudgetSeconds = op.BudgetSeconds
+			}
+			if op.DependsOn != nil {
+				result[idx].DependsOn = op.DependsOn
+			}
+			if op.ParallelGroup != "" {
+				if op.ParallelGroup == tools.SubtaskMetadataNone {
+					result[idx].ParallelGroup = ""
+				} else {
+					result[idx].ParallelGroup = op.ParallelGroup
+				}
 			}
 		}
 	}
@@ -124,6 +170,7 @@ func applySubtaskOperations(
 	idToIdx = buildIndexMap(result)
 
 	// Second pass: process adds and reorders with position awareness
+	added := 0
 	for i, op := range patch.Operations {
 		opLogger := logger.WithFields(logrus.Fields{
 			"operation_index": i,
@@ -144,15 +191,26 @@ func applySubtaskOperations(
 				opLogger.Error(err.Error())
 				return nil, err
 			}
+			if blockSetupReplan && isSetupLikeType(op.Type) {
+				opLogger.WithField("type", op.Type).Warn("a setup-like subtask already ran in this task, refusing to add another one")
+				continue
+			}
 
+			newID := int64(0)
+			if nextNewID > 0 {
+				newID = nextNewID + int64(added)
+				added++
+			}
 			newSubtask := tools.SubtaskInfoPatch{
-				ID: 0, // New subtasks don't have an ID yet
+				ID: newID, // zero without a predicted id; the controller maps it to the real one
 				SubtaskInfo: tools.SubtaskInfo{
 					Title:         op.Title,
 					Description:   op.Description,
-					Type:          op.Type,
+					Type:          tools.NormalizeSubtaskMetadata(op.Type),
 					Evidence:      op.Evidence,
 					BudgetSeconds: op.BudgetSeconds,
+					DependsOn:     op.DependsOn,
+					ParallelGroup: tools.NormalizeSubtaskMetadata(op.ParallelGroup),
 				},
 			}
 
@@ -226,9 +284,11 @@ func subtaskInfoFromDB(st database.Subtask) tools.SubtaskInfo {
 	return tools.SubtaskInfo{
 		Title:         st.Title,
 		Description:   st.Description,
-		Type:          st.Type.String,
+		Type:          tools.NormalizeSubtaskMetadata(st.Type.String),
 		Evidence:      st.Evidence,
 		BudgetSeconds: tools.Int64(int64(st.BudgetSeconds.Int32)),
+		DependsOn:     st.DependsOn,
+		ParallelGroup: tools.NormalizeSubtaskMetadata(st.ParallelGroup.String),
 	}
 }
 
@@ -259,7 +319,20 @@ func calculateInsertIndex(afterID *int64, idToIdx map[int64]int, length int) int
 	return length
 }
 
-func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools.SubtaskPatch {
+// maxSubtaskID returns the largest persisted subtask ID, or 0 when none exist.
+func maxSubtaskID(subtasks []database.Subtask) int64 {
+	var maxID int64
+	for _, st := range subtasks {
+		if st.ID > maxID {
+			maxID = st.ID
+		}
+	}
+
+	return maxID
+}
+
+// fixSubtaskPatch normalizes and filters a patch before applying it.
+func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch, nextNewID int64) tools.SubtaskPatch {
 	newPatch := tools.SubtaskPatch{
 		Operations: make([]tools.SubtaskOperation, 0, len(patch.Operations)),
 		Message:    patch.Message,
@@ -290,6 +363,21 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools
 		}
 		return id
 	}
+	isPredictedID := func(id *int64) bool {
+		if isEmptyID(id) || nextNewID <= 0 {
+			return false
+		}
+		return *id >= nextNewID && *id < nextNewID+int64(len(patch.Operations)+1)
+	}
+	cleanAfterID := func(id *int64) *int64 {
+		if isEmptyID(id) {
+			return nil
+		}
+		if isPlannedID(id) || isPredictedID(id) {
+			return id
+		}
+		return nil
+	}
 
 	for _, op := range patch.Operations {
 		switch op.Op {
@@ -300,12 +388,14 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools
 			newPatch.Operations = append(newPatch.Operations, tools.SubtaskOperation{
 				Op:            op.Op,
 				ID:            nil, // Generate new ID
-				AfterID:       cleanID(op.AfterID),
+				AfterID:       cleanAfterID(op.AfterID),
 				Title:         op.Title,
 				Description:   op.Description,
 				Type:          op.Type,
 				Evidence:      op.Evidence,
 				BudgetSeconds: op.BudgetSeconds,
+				DependsOn:     op.DependsOn,
+				ParallelGroup: op.ParallelGroup,
 			})
 		case tools.SubtaskOpRemove:
 			if isEmptyID(op.ID) || !isPlannedID(op.ID) {
@@ -327,12 +417,14 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools
 				newPatch.Operations = append(newPatch.Operations, tools.SubtaskOperation{
 					Op:            tools.SubtaskOpAdd,
 					ID:            nil,
-					AfterID:       cleanID(op.AfterID),
+					AfterID:       cleanAfterID(op.AfterID),
 					Title:         op.Title,
 					Description:   op.Description,
 					Type:          op.Type,
 					Evidence:      op.Evidence,
 					BudgetSeconds: op.BudgetSeconds,
+					DependsOn:     op.DependsOn,
+					ParallelGroup: op.ParallelGroup,
 				})
 			} else {
 				// Keep as MODIFY for existing IDs
@@ -346,6 +438,8 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools
 					Type:          op.Type,
 					Evidence:      op.Evidence,
 					BudgetSeconds: op.BudgetSeconds,
+					DependsOn:     op.DependsOn,
+					ParallelGroup: op.ParallelGroup,
 				})
 			}
 		case tools.SubtaskOpReorder:
@@ -355,7 +449,7 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools
 			newPatch.Operations = append(newPatch.Operations, tools.SubtaskOperation{
 				Op:          op.Op,
 				ID:          cleanID(op.ID),
-				AfterID:     cleanID(op.AfterID),
+				AfterID:     cleanAfterID(op.AfterID),
 				Title:       op.Title,
 				Description: op.Description,
 			})

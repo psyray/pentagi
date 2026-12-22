@@ -85,9 +85,11 @@ INSERT INTO subtasks (
   task_id,
   type,
   evidence,
-  budget_seconds
+  budget_seconds,
+  depends_on,
+  parallel_group
 ) VALUES (
-  $1, $2, $3, $4, $5, $6, $7
+  $1, $2, $3, $4, $5, $6, $7, $8, $9
 )
 RETURNING *;
 
@@ -119,6 +121,23 @@ RETURNING *;
 UPDATE subtasks
 SET context = $1
 WHERE id = $2
+RETURNING *;
+
+-- name: UpdateSubtaskDependsOn :exec
+UPDATE subtasks
+SET depends_on = $2
+WHERE id = $1;
+
+-- name: UpdateSubtaskPlanning :one
+UPDATE subtasks
+SET title = $2,
+    description = $3,
+    type = $4,
+    evidence = $5,
+    budget_seconds = $6,
+    depends_on = $7,
+    parallel_group = $8
+WHERE id = $1
 RETURNING *;
 
 -- name: DeleteSubtask :exec

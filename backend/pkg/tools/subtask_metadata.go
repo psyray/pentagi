@@ -110,6 +110,17 @@ var knownEvidenceClasses = func() map[string]bool {
 // metadata field, since an omitted field means "keep the existing value".
 const SubtaskMetadataNone = "none"
 
+// NormalizeSubtaskMetadata maps the modify-only "none" sentinel to the empty
+// value. A generator plan entry or an add operation carrying it means "unset":
+// persisting it would create a bogus type or parallel group.
+func NormalizeSubtaskMetadata(v string) string {
+	if v == SubtaskMetadataNone {
+		return ""
+	}
+
+	return v
+}
+
 // IsKnownSubtaskType reports whether a subtask type is part of the reference
 // vocabulary. An unknown value is not an error; it is only worth a log line.
 func IsKnownSubtaskType(t string) bool {

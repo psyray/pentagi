@@ -31,10 +31,17 @@ import (
 
 const (
 	WorkFolderPathInContainer = "/work"
+	SubtaskWorkspaceRoot      = "/work/subtasks"
 	PrimaryTerminalNamePrefix = "pentagi-terminal-"
 	WorkerVolumeNameSuffix    = "-data"
 	BaseContainerPortsNumber  = 28000
 )
+
+// SubtaskWorkspacePath returns the isolated default workspace of a subtask
+// inside the shared flow container (when subtask workspace isolation is on).
+func SubtaskWorkspacePath(subtaskID int64) string {
+	return fmt.Sprintf("%s/%d", SubtaskWorkspaceRoot, subtaskID)
+}
 
 const (
 	defaultImage                = "debian:latest"

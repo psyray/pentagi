@@ -969,6 +969,35 @@ type FlowTemplate struct {
 	UpdatedAt sql.NullTime `json:"updated_at"`
 }
 
+type GraphitiOutbox struct {
+	ID                int64          `json:"id"`
+	FlowID            int64          `json:"flow_id"`
+	GroupID           string         `json:"group_id"`
+	Name              string         `json:"name"`
+	Author            string         `json:"author"`
+	Content           string         `json:"content"`
+	SourceDescription string         `json:"source_description"`
+	EventAt           time.Time      `json:"event_at"`
+	Status            string         `json:"status"`
+	Attempts          int32          `json:"attempts"`
+	LastError         sql.NullString `json:"last_error"`
+	NextAttemptAt     time.Time      `json:"next_attempt_at"`
+	CreatedAt         time.Time      `json:"created_at"`
+	UpdatedAt         time.Time      `json:"updated_at"`
+}
+
+type HarnessEvent struct {
+	ID        int64           `json:"id"`
+	FlowID    int64           `json:"flow_id"`
+	TaskID    sql.NullInt64   `json:"task_id"`
+	SubtaskID sql.NullInt64   `json:"subtask_id"`
+	ChainID   sql.NullInt64   `json:"chain_id"`
+	AgentType string          `json:"agent_type"`
+	EventType string          `json:"event_type"`
+	Detail    json.RawMessage `json:"detail"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
 type KnowledgeChunk struct {
 	ID           uuid.UUID       `json:"id"`
 	DocumentID   uuid.UUID       `json:"document_id"`
@@ -1113,6 +1142,23 @@ type Privilege struct {
 	ID     int64  `json:"id"`
 	RoleID int64  `json:"role_id"`
 	Name   string `json:"name"`
+}
+
+type Project struct {
+	ID        int64          `json:"id"`
+	UserID    int64          `json:"user_id"`
+	Name      string         `json:"name"`
+	Color     sql.NullString `json:"color"`
+	Icon      sql.NullString `json:"icon"`
+	Position  int32          `json:"position"`
+	CreatedAt sql.NullTime   `json:"created_at"`
+	UpdatedAt sql.NullTime   `json:"updated_at"`
+}
+
+type ProjectFlow struct {
+	ProjectID int64        `json:"project_id"`
+	FlowID    int64        `json:"flow_id"`
+	CreatedAt sql.NullTime `json:"created_at"`
 }
 
 type Prompt struct {
@@ -1287,6 +1333,8 @@ type Subtask struct {
 	Type          sql.NullString `json:"type"`
 	Evidence      []string       `json:"evidence"`
 	BudgetSeconds sql.NullInt32  `json:"budget_seconds"`
+	DependsOn     []int64        `json:"depends_on"`
+	ParallelGroup sql.NullString `json:"parallel_group"`
 }
 
 type Task struct {

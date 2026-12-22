@@ -192,11 +192,13 @@ Each refined subtask MUST:
 
 ## PLAN METADATA (OPTIONAL)
 
-Each subtask carries three optional planning hints. They are metadata for the operator, never a change to what the subtask does. Preserve the values you see on `<planned_subtasks>` unless your refinement changes the subtask's nature; omit a field when you have nothing to say about it.
+Each subtask carries optional planning hints. They are metadata for the operator, never a change to what the subtask does. Preserve the values you see on `<planned_subtasks>` unless your refinement changes the subtask's nature; omit a field when you have nothing to say about it.
 
 - `type` — the pentest step, one kebab-case value from: `recon`, `enumeration`, `vulnerability-analysis`, `web-testing`, `exploitation`, `credential-access`, `privilege-escalation`, `lateral-movement`, `collection`, `exfiltration`, `persistence`, `research`, `analysis`, `verification`, `setup`, `coding`, `reporting`. Use `none` in a `modify` op to clear it; never invent a value outside this list.
 - `evidence` — a list of 0-3 proof classes the subtask is expected to produce, e.g. `http-discovery-evidence`, `injection-evidence`, `credential-evidence`, `privilege-escalation-evidence`, `objective-achieved-evidence`, `reproducibility-evidence`.
 - `budget_seconds` — the planned wall-clock allowance for the subtask in seconds (e.g. 600 for 10 minutes).
+- `depends_on` — optional list of prerequisite subtask IDs (for `add`, use the IDs you see on `<planned_subtasks>`).
+- `parallel_group` — optional label grouping independent subtasks that may run concurrently; leave empty when unsure.
 
 ## RESEARCH-DRIVEN REFINEMENT
 
@@ -212,12 +214,12 @@ Instead of regenerating all subtasks, submit ONLY the changes needed using the "
 **Available Operations:**
 - `add`: Create a new subtask at a specific position
   - Requires: `title`, `description`
-  - Optional: `after_id` (insert after this subtask ID; null/0 = insert at beginning), `type`, `evidence`, `budget_seconds`
+  - Optional: `after_id` (insert after this subtask ID; null/0 = insert at beginning), `type`, `evidence`, `budget_seconds`, `depends_on`, `parallel_group`
 - `remove`: Delete a subtask by ID
   - Requires: `id` (the subtask ID to remove)
 - `modify`: Update title and/or description of existing subtask
   - Requires: `id` (the subtask ID to modify)
-  - Optional: `title`, `description`, `type`, `evidence`, `budget_seconds` (only provided fields are updated; `type` set to `none` clears it)
+  - Optional: `title`, `description`, `type`, `evidence`, `budget_seconds`, `depends_on`, `parallel_group` (only provided fields are updated; `type` set to `none` clears it)
 - `reorder`: Move a subtask to a different position
   - Requires: `id` (the subtask ID to move)
   - Optional: `after_id` (move after this subtask ID; null/0 = move to beginning)
@@ -237,6 +239,12 @@ To signal that the task is complete, remove all remaining planned subtasks.
 
 - Task complete (remove all remaining planned subtasks):
   `[{"op": "remove", "id": 43}, {"op": "remove", "id": 44}, {"op": "remove", "id": 45}]`
+
+## CODING / SETUP DELIVERABLE DISCIPLINE
+
+- Plan at most one small coding/setup `add` per patch (one script or file under about 50 lines, `budget_seconds` at most 600).
+- When the user explicitly asked for a multi-artifact deliverable, build only the remaining distinct artifacts, one per round, on top of what `<completed_subtasks>` already produced: never replan or recreate an artifact that is already delivered.
+- Never add unrequested scaffolding (complete framework, README, manifest, plugin loader, unit-test suite) when the objective did not ask for it.
 
 ## OUTPUT REQUIREMENTS
 

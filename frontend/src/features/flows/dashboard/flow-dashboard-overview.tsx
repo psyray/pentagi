@@ -1,6 +1,6 @@
 import { useQuery } from '@apollo/client/react';
 import { Activity, ArrowDownToLine, ArrowUpFromLine, CircleDollarSign, GitFork, Users } from 'lucide-react';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { MetricCard, UsageStatsRow } from '@/components/dashboard';
 import { Badge } from '@/components/ui/badge';
@@ -8,9 +8,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import FlowAgentIcon from '@/features/flows/agents/flow-agent-icon';
+import { FlowExecutionDetailsCard } from '@/features/flows/dashboard/flow-execution-details';
 import {
     AgentType,
+    FlowExecutionStatsDocument,
     FlowStatsByFlowDocument,
+    StatusType,
     ToolcallsStatsByFlowDocument,
     ToolcallsStatsByFunctionForFlowDocument,
     UsageStatsByAgentTypeForFlowDocument,
@@ -18,6 +21,9 @@ import {
     UsageStatsByModelAgentsForFlowDocument,
 } from '@/graphql/types';
 import { formatCost, formatDuration, formatNumber, formatTokenCount } from '@/lib/utils/format';
+import { useFlow } from '@/providers/flow-provider';
+
+const POLL_INTERVAL = 10000;
 
 // SUB_AGENT_TYPES lists the delegated agent types (workers and their helpers),
 // as opposed to the task-level orchestration agents. It drives the "Sub-agent
@@ -37,6 +43,10 @@ const SUB_AGENT_TYPES = new Set<string>([
 const pct = (part: number, total: number) => (total > 0 ? Math.round((part / total) * 100) : 0);
 
 export function FlowDashboardOverview({ flowId }: { flowId: string }) {
+    const { flowData, flowStatus } = useFlow();
+    const tasks = useMemo(() => flowData?.tasks ?? [], [flowData?.tasks]);
+    const isFlowActive = flowStatus === StatusType.Running || flowStatus === StatusType.Waiting;
+
     const {
         data: usageData,
         error: usageError,
@@ -67,6 +77,33 @@ export function FlowDashboardOverview({ flowId }: { flowId: string }) {
     } = useQuery(FlowStatsByFlowDocument, {
         variables: { flowId },
     });
+    const {
+        data: executionStatsData,
+        loading: executionStatsLoading,
+        refetch: refetchExecutionStats,
+    } = useQuery(FlowExecutionStatsDocument, {
+        fetchPolicy: 'cache-and-network',
+        notifyOnNetworkStatusChange: true,
+        pollInterval: isFlowActive ? POLL_INTERVAL : undefined,
+        variables: { flowId },
+    });
+
+    // Execution metrics are not pushed by the task subscriptions, so refresh
+    // them whenever a task or one of its subtasks changes.
+    const tasksSignature = useMemo(
+        () =>
+            tasks
+                .map(
+                    (task) =>
+                        `${task.id}:${task.updatedAt}:${(task.subtasks ?? []).map((subtask) => `${subtask.id}:${subtask.updatedAt}`).join('.')}`,
+                )
+                .join('|'),
+        [tasks],
+    );
+
+    useEffect(() => {
+        refetchExecutionStats();
+    }, [tasksSignature, refetchExecutionStats]);
 
     const usage = usageData?.usageStatsByFlow;
     const toolcalls = toolcallsData?.toolcallsStatsByFlow;
@@ -211,6 +248,12 @@ export function FlowDashboardOverview({ flowId }: { flowId: string }) {
                     value={formatCost(totalCost)}
                 />
             </div>
+
+            <FlowExecutionDetailsCard
+                flowId={flowId}
+                loading={executionStatsLoading && !executionStatsData}
+                tasks={executionStatsData?.flowExecutionStats?.tasks ?? []}
+            />
 
             {!!modelAgentRows.length && (
                 <Card>

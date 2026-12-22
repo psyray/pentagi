@@ -187,6 +187,7 @@ func (te *toolExecutor) GetTool(ctx context.Context, funcName string) (tools.Too
 			te.dockerClient,
 			te.proxies.GetTermLogProvider(),
 			time.Duration(te.cfg.TerminalToolTimeout)*time.Second,
+			te.cfg.SubtaskWorkspaceIsolation,
 		), nil
 
 	case tools.FileToolName:
@@ -201,6 +202,7 @@ func (te *toolExecutor) GetTool(ctx context.Context, funcName string) (tools.Too
 			te.dockerClient,
 			te.proxies.GetTermLogProvider(),
 			time.Duration(te.cfg.TerminalToolTimeout)*time.Second,
+			te.cfg.SubtaskWorkspaceIsolation,
 		), nil
 
 	case tools.BrowserToolName:

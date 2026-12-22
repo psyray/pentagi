@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+
 	// The runtime image is alpine without the tzdata package, so IANA names the
 	// dashboard sends would not resolve unless the binary carries the database.
 	_ "time/tzdata"
@@ -19,7 +20,6 @@ import (
 	"pentagi/migrations"
 	"pentagi/pkg/config"
 	"pentagi/pkg/controller"
-	"pentagi/pkg/templates"
 	"pentagi/pkg/database"
 	"pentagi/pkg/docker"
 	"pentagi/pkg/graph/subscriptions"
@@ -28,6 +28,7 @@ import (
 	"pentagi/pkg/providers"
 	router "pentagi/pkg/server"
 	"pentagi/pkg/server/update"
+	"pentagi/pkg/templates"
 	"pentagi/pkg/version"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -227,6 +228,9 @@ func main() {
 	providers, err := providers.NewProviderController(cfg, queries, client)
 	if err != nil {
 		logrus.WithError(err).Fatal("LLM provider controller initialization failed")
+	}
+	if runner, ok := providers.(interface{ RunGraphitiOutbox(context.Context) }); ok {
+		go runner.RunGraphitiOutbox(ctx)
 	}
 	subscriptions := subscriptions.NewSubscriptionsController()
 	flowController := controller.NewFlowController(queries, cfg, client, providers, subscriptions)

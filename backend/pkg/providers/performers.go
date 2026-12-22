@@ -185,6 +185,10 @@ func decodeGeneratorSubtaskList(args json.RawMessage) (tools.SubtaskList, error)
 	if list.Subtasks == nil {
 		return list, fmt.Errorf("failed to unmarshal subtask list: subtasks array is missing")
 	}
+	for i := range list.Subtasks {
+		list.Subtasks[i].Type = tools.NormalizeSubtaskMetadata(list.Subtasks[i].Type)
+		list.Subtasks[i].ParallelGroup = tools.NormalizeSubtaskMetadata(list.Subtasks[i].ParallelGroup)
+	}
 	return list, nil
 }
 
@@ -193,7 +197,7 @@ func (fp *flowProvider) performSubtasksRefiner(
 	taskID int64,
 	plannedSubtasks []database.Subtask,
 	systemRefinerTmpl, userRefinerTmpl, input string,
-) ([]tools.SubtaskInfo, error) {
+) ([]tools.SubtaskInfoPatch, error) {
 	var (
 		subtaskPatch tools.SubtaskPatch
 		chain        []llms.MessageContent
@@ -307,7 +311,7 @@ func (fp *flowProvider) performSubtasksRefiner(
 				return "", fmt.Errorf("failed to unmarshal subtask patch: %w", err)
 			}
 			subtaskPatch.Normalize()
-			if err := subtaskPatch.Validate(); err != nil {
+			if err := subtaskPatch.ValidateRefiner(); err != nil {
 				logger.WithError(err).Error("invalid subtask patch")
 				return "", fmt.Errorf("invalid subtask patch: %w", err)
 			}
@@ -342,6 +346,7 @@ func (fp *flowProvider) performSubtasksRefiner(
 
 	logger.WithField("msg_chain_id", msgChain.ID).Debug("created msg chain for refiner")
 
+	ctx = withVerdictTemperatureZero(ctx)
 	err = fp.performAgentChain(ctx, optAgentType, msgChain.ID, &taskID, nil, chain, executor, fp.summarizer)
 	if err != nil {
 		obs.LogErrorOrCancel(logger, err, "failed to perform subtasks refiner agent chain")
@@ -349,7 +354,22 @@ func (fp *flowProvider) performSubtasksRefiner(
 	}
 
 	// Apply the patch operations to the planned subtasks
-	result, err := applySubtaskOperations(plannedSubtasks, subtaskPatch, logger)
+	// Progression rule: once a setup-like subtask has run (finished or failed) in
+	// this task, the refiner must not re-plan another setup/coding/verification
+	// subtask. That re-planning is the "setup debt" that kept a flow in setup
+	// instead of moving to recon.
+	blockSetupReplan := false
+	nextNewID := maxSubtaskID(plannedSubtasks) + 1
+	if all, err := fp.db.GetTaskSubtasks(ctx, taskID); err != nil {
+		logger.WithError(err).Debug("could not load task subtasks for the progression rule")
+	} else {
+		blockSetupReplan = setupRunsExhausted(all)
+		if id := maxSubtaskID(all); id >= nextNewID {
+			nextNewID = id + 1
+		}
+	}
+
+	result, err := applySubtaskOperations(plannedSubtasks, subtaskPatch, blockSetupReplan, nextNewID, logger)
 	if err != nil {
 		logger.WithError(err).Error("failed to apply subtask operations")
 		return nil, fmt.Errorf("failed to apply subtask operations: %w", err)
@@ -375,7 +395,7 @@ func (fp *flowProvider) performSubtasksRefiner(
 		)
 	}
 
-	return subtasks, nil
+	return result, nil
 }
 
 func (fp *flowProvider) performCoder(
@@ -443,7 +463,7 @@ func (fp *flowProvider) performCoder(
 	}
 
 	msgChainID, chain, err := fp.restoreChain(
-		ctx, taskID, subtaskID, optAgentType, msgChainType, systemCoderTmpl, userCoderTmpl,
+		ctx, taskID, subtaskID, optAgentType, msgChainType, systemCoderTmpl, userCoderTmpl, executor.Tools(),
 	)
 	if err != nil {
 		return "", fmt.Errorf("failed to restore chain: %w", err)
@@ -528,7 +548,7 @@ func (fp *flowProvider) performInstaller(
 	}
 
 	msgChainID, chain, err := fp.restoreChain(
-		ctx, taskID, subtaskID, optAgentType, msgChainType, systemInstallerTmpl, userInstallerTmpl,
+		ctx, taskID, subtaskID, optAgentType, msgChainType, systemInstallerTmpl, userInstallerTmpl, executor.Tools(),
 	)
 	if err != nil {
 		return "", fmt.Errorf("failed to restore chain: %w", err)
@@ -584,7 +604,7 @@ func (fp *flowProvider) performMemorist(
 	}
 
 	msgChainID, chain, err := fp.restoreChain(
-		ctx, taskID, subtaskID, optAgentType, msgChainType, systemMemoristTmpl, userMemoristTmpl,
+		ctx, taskID, subtaskID, optAgentType, msgChainType, systemMemoristTmpl, userMemoristTmpl, executor.Tools(),
 	)
 	if err != nil {
 		return "", fmt.Errorf("failed to restore chain: %w", err)
@@ -681,7 +701,7 @@ func (fp *flowProvider) performPentester(
 	}
 
 	msgChainID, chain, err := fp.restoreChain(
-		ctx, taskID, subtaskID, optAgentType, msgChainType, systemPentesterTmpl, userPentesterTmpl,
+		ctx, taskID, subtaskID, optAgentType, msgChainType, systemPentesterTmpl, userPentesterTmpl, executor.Tools(),
 	)
 	if err != nil {
 		return "", fmt.Errorf("failed to restore chain: %w", err)
@@ -743,7 +763,7 @@ func (fp *flowProvider) performSearcher(
 	}
 
 	msgChainID, chain, err := fp.restoreChain(
-		ctx, taskID, subtaskID, optAgentType, msgChainType, systemSearcherTmpl, userSearcherTmpl,
+		ctx, taskID, subtaskID, optAgentType, msgChainType, systemSearcherTmpl, userSearcherTmpl, executor.Tools(),
 	)
 	if err != nil {
 		return "", fmt.Errorf("failed to restore chain: %w", err)
@@ -799,7 +819,7 @@ func (fp *flowProvider) performEnricher(
 	}
 
 	msgChainID, chain, err := fp.restoreChain(
-		ctx, taskID, subtaskID, optAgentType, msgChainType, systemEnricherTmpl, userEnricherTmpl,
+		ctx, taskID, subtaskID, optAgentType, msgChainType, systemEnricherTmpl, userEnricherTmpl, executor.Tools(),
 	)
 	if err != nil {
 		return "", fmt.Errorf("failed to restore chain: %w", err)
@@ -836,12 +856,10 @@ func (fp *flowProvider) performPlanner(
 	ctx, span := obs.Observer.NewSpan(ctx, obs.SpanKindInternal, "providers.flowProvider.performPlanner")
 	defer span.End()
 
-	toolCallID := templates.GenerateFromPattern(fp.tcIDTemplate, tools.AdviceToolName)
 	logger := logrus.WithContext(ctx).WithFields(logrus.Fields{
-		"task_id":      taskID,
-		"subtask_id":   subtaskID,
-		"agent_type":   string(opt),
-		"tool_call_id": toolCallID,
+		"task_id":    taskID,
+		"subtask_id": subtaskID,
+		"agent_type": string(opt),
 	})
 
 	logger.Debug("requesting task plan from adviser (planner)")
@@ -857,18 +875,8 @@ func (fp *flowProvider) performPlanner(
 		return "", fmt.Errorf("failed to render task planner question: %w", err)
 	}
 
-	// 2. Call adviser handler with custom observation name "planner"
-	askAdvice := tools.AskAdvice{
-		Question: planQuestion,
-	}
-
-	askAdviceJSON, err := json.Marshal(askAdvice)
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal ask advice: %w", err)
-	}
-
-	logger.Debug("executing adviser handler for task planning")
-	plan, err := executor.Execute(ctx, 0, toolCallID, tools.AdviceToolName, "planner", "", askAdviceJSON)
+	// 2. Call adviser handler with the planner observation name.
+	plan, err := fp.performAdviserQuestion(ctx, string(opt), taskID, subtaskID, executor, tools.ObservationNamePlanner, planQuestion)
 	if err != nil {
 		return "", fmt.Errorf("failed to execute adviser handler: %w", err)
 	}
@@ -905,14 +913,12 @@ func (fp *flowProvider) performMentor(
 		return "", fmt.Errorf("last tool call function call is nil")
 	}
 
-	toolCallID := templates.GenerateFromPattern(fp.tcIDTemplate, tools.AdviceToolName)
 	logger := logrus.WithContext(ctx).WithFields(logrus.Fields{
 		"chain_id":       chainID,
 		"task_id":        taskID,
 		"subtask_id":     subtaskID,
 		"last_tool_name": lastToolCall.FunctionCall.Name,
 		"agent_type":     string(opt),
-		"tool_call_id":   toolCallID,
 	})
 
 	logger.Debug("invoking execution adviser for progress monitoring (mentor)")
@@ -951,18 +957,9 @@ func (fp *flowProvider) performMentor(
 		return "", fmt.Errorf("failed to render execution monitor question: %w", err)
 	}
 
-	// 6. Call adviser handler with custom observation name "mentor"
-	askAdvice := tools.AskAdvice{
-		Question: question,
-	}
-
-	askAdviceJSON, err := json.Marshal(askAdvice)
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal ask advice: %w", err)
-	}
-
+	// 6. Call adviser handler with the mentor observation name.
 	logger.Debug("executing adviser handler for execution monitoring")
-	result, err := executor.Execute(ctx, 0, toolCallID, tools.AdviceToolName, "mentor", "", askAdviceJSON)
+	result, err := fp.performAdviserQuestion(ctx, string(opt), taskID, subtaskID, executor, tools.ObservationNameMentor, question)
 	if err != nil {
 		return "", fmt.Errorf("failed to execute adviser handler: %w", err)
 	}
@@ -974,11 +971,13 @@ func (fp *flowProvider) performMentor(
 // completionCriticQuestion is the adversarial stage-2 check: it challenges a
 // close request instead of confirming it, and mandates a machine-readable line.
 const completionCriticQuestion = `You are an adversarial completion verifier for an offensive-security subtask.
-A progress monitor has asked to CLOSE the subtask below. Your job is to CHALLENGE
-that request, not to agree with it: look for anything that is still missing before
-the objective can be considered genuinely met (a deliverable not produced, an
-access not proven, an evidence not captured, an unexploited lead the objective
-names). Prefer INCOMPLETE whenever the evidence is thin.
+A progress monitor has asked to CLOSE the subtask below. Your job is to CHECK
+that request against the objective's success criteria: look for anything that is
+still missing before the objective can be considered genuinely met (a
+deliverable not produced, an access not proven, an evidence not captured, an
+unexploited lead the objective names). Judge the evidence you are given, not a
+preference for caution: mark COMPLETE when every deliverable exists and is
+verified, otherwise INCOMPLETE and name the concrete missing items.
 
 Subtask objective:
 %s
@@ -989,9 +988,30 @@ Recent execution (tool calls and results):
 End your answer with exactly one final line, on its own line:
 Completion: COMPLETE
 if the objective is genuinely met and every deliverable exists and is verified;
-otherwise:
+otherwise write the concrete gaps after a "Missing:" line, then:
 Completion: INCOMPLETE
 `
+
+const completionCriticRetryQuestion = `You are the completion verifier. Decide whether this subtask objective is
+verified by the evidence below.
+
+Subtask objective:
+%s
+
+Evidence:
+%s
+
+Answer with exactly one final line, on its own line:
+Completion: COMPLETE
+or
+Completion: INCOMPLETE`
+
+func completionEvidenceBundle(chain []llms.MessageContent) string {
+	recentJSON, _ := json.Marshal(getRecentMessages(chain))
+	callsJSON, _ := json.Marshal(extractToolCallsFromChainLimit(chain, 40))
+
+	return cutString(string(recentJSON)+"\n"+string(callsJSON), 60000)
+}
 
 // performCompletionCritic asks the adviser agent to challenge a close request. It
 // returns true only when the critic answers Completion: COMPLETE. On any doubt,
@@ -1020,15 +1040,9 @@ func (fp *flowProvider) performCompletionCritic(
 	}
 
 	recentJSON, _ := json.Marshal(getRecentMessages(chain))
-	callsJSON, _ := json.Marshal(extractToolCallsFromChain(chain))
+	callsJSON, _ := json.Marshal(extractToolCallsFromChainLimit(chain, 40))
 	evidence := string(recentJSON) + "\n" + string(callsJSON)
-	question := fmt.Sprintf(completionCriticQuestion, subtaskDesc, cutString(evidence, 12000))
-
-	toolCallID := templates.GenerateFromPattern(fp.tcIDTemplate, tools.AdviceToolName)
-	askAdviceJSON, err := json.Marshal(tools.AskAdvice{Question: question})
-	if err != nil {
-		return false, ""
-	}
+	question := fmt.Sprintf(completionCriticQuestion, subtaskDesc, cutString(evidence, 60000))
 
 	logger := logrus.WithContext(ctx).WithFields(logrus.Fields{
 		"chain_id":   chainID,
@@ -1037,18 +1051,116 @@ func (fp *flowProvider) performCompletionCritic(
 		"agent_type": string(opt),
 	})
 
-	result, err := executor.Execute(ctx, 0, toolCallID, tools.AdviceToolName, "completion_critic", "", askAdviceJSON)
+	result, err := fp.performAdviserQuestion(ctx, string(opt), taskID, subtaskID, executor, tools.ObservationNameCompletionCritic, question)
 	if err != nil {
 		logger.WithError(err).Warn("failed to invoke the completion critic, keeping the subtask open")
 
 		return false, ""
 	}
 
-	if parseCompletionVerdict(result) == completionComplete {
+	verdict := parseCompletionVerdict(result)
+	if verdict == completionUnknown {
+		// A truncated or unstructured answer is not a refusal: retry once with a
+		// short prompt that only asks for the verdict line.
+		shortEvidence := cutString(string(recentJSON), 4000)
+		retryQuestion := fmt.Sprintf(completionCriticRetryQuestion, subtaskDesc, shortEvidence)
+		retryResult, retryErr := fp.performAdviserQuestion(
+			ctx, string(opt), taskID, subtaskID, executor, tools.ObservationNameCompletionCritic, retryQuestion,
+		)
+		if retryErr == nil {
+			result = retryResult
+			verdict = parseCompletionVerdict(result)
+		}
+	}
+
+	if verdict == completionComplete {
 		return true, ""
 	}
 
-	return false, cutString(result, 400)
+	reason := cutString(result, 400)
+	if missing := parseCompletionMissing(result); missing != "" {
+		reason = "missing: " + missing
+	}
+
+	return false, reason
+}
+
+// performAdviserQuestion sends one harness-initiated consultation to the adviser
+// handler. The observation name identifies the caller so the meta budget can keep
+// the harness control loop reachable after the flow meta budget is spent.
+func (fp *flowProvider) performAdviserQuestion(
+	ctx context.Context,
+	agentType string,
+	taskID, subtaskID *int64,
+	executor tools.ContextToolsExecutor,
+	obsName, question string,
+) (string, error) {
+	ctx, span := obs.Observer.NewSpan(ctx, obs.SpanKindInternal, "providers.flowProvider.performAdviserQuestion")
+	defer span.End()
+
+	toolCallID := templates.GenerateFromPattern(fp.tcIDTemplate, tools.AdviceToolName)
+	askAdviceJSON, err := json.Marshal(tools.AskAdvice{Question: question})
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal ask advice: %w", err)
+	}
+
+	ctx = withHarnessAdvice(ctx)
+	ctx = withVerdictTemperatureZero(ctx)
+
+	startedAt := time.Now()
+	result, err := executor.Execute(ctx, 0, toolCallID, tools.AdviceToolName, obsName, "", askAdviceJSON)
+	detail := map[string]any{
+		"observation": obsName,
+		"duration_ms": time.Since(startedAt).Milliseconds(),
+	}
+	if err != nil {
+		detail["error"] = err.Error()
+		fp.recordHarnessEvent(ctx, taskID, subtaskID, 0, agentType, harnessEventAdviserConsult, detail)
+		return "", fmt.Errorf("failed to execute adviser handler: %w", err)
+	}
+	fp.recordHarnessEvent(ctx, taskID, subtaskID, 0, agentType, harnessEventAdviserConsult, detail)
+
+	return result, nil
+}
+
+const watchdogAdvisoryQuestion = `You are the progress watchdog reviewer. %s
+
+Recent tool calls:
+%s
+
+Assess only whether this subtask can still produce a target-observable result as written. The existing CLOSE state means the objective is already met; it is not the right token here. Use ABORT when the subtask as written is impossible or self-contradictory.
+
+Answer with exactly one final line:
+Verdict: EXEC
+Verdict: PLAN
+Verdict: ABORT
+
+- EXEC: name the single target probe to run now.
+- PLAN: name the different approach that reaches the target.
+- ABORT: state the contradiction in one sentence.
+`
+
+func (fp *flowProvider) performWatchdogAdvisory(
+	ctx context.Context,
+	agentType string,
+	taskID, subtaskID *int64,
+	chain []llms.MessageContent,
+	executor tools.ContextToolsExecutor,
+	watchdog *progressWatchdog,
+	now time.Time,
+) (string, error) {
+	if watchdog == nil {
+		return "", nil
+	}
+
+	calls := extractToolCallsFromChain(chain)
+	if len(calls) > 8 {
+		calls = calls[len(calls)-8:]
+	}
+	evidence, _ := json.Marshal(calls)
+	question := fmt.Sprintf(watchdogAdvisoryQuestion, watchdog.advisoryFacts(now), cutString(string(evidence), 8000))
+
+	return fp.performAdviserQuestion(ctx, agentType, taskID, subtaskID, executor, tools.ObservationNameWatchdog, question)
 }
 
 func (fp *flowProvider) performSimpleChain(
@@ -1058,6 +1170,17 @@ func (fp *flowProvider) performSimpleChain(
 	msgChainType database.MsgchainType,
 	systemTmpl, userTmpl string,
 ) (string, error) {
+	return fp.performSimpleChainWithOptions(ctx, taskID, subtaskID, opt, msgChainType, systemTmpl, userTmpl)
+}
+
+func (fp *flowProvider) performSimpleChainWithOptions(
+	ctx context.Context,
+	taskID, subtaskID *int64,
+	opt pconfig.ProviderOptionsType,
+	msgChainType database.MsgchainType,
+	systemTmpl, userTmpl string,
+	options ...llms.CallOption,
+) (string, error) {
 	startTime := time.Now()
 
 	chain := []llms.MessageContent{
@@ -1066,6 +1189,9 @@ func (fp *flowProvider) performSimpleChain(
 	}
 
 	resp, err := retryTransient(ctx, delayBetweenRetries, func() (*llms.ContentResponse, error) {
+		if len(options) > 0 {
+			return fp.CallWithExtraOptions(ctx, opt, chain, nil, nil, options...)
+		}
 		return fp.CallEx(ctx, opt, chain, nil)
 	})
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"pentagi/pkg/graph/model"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // analyticsStart is a fixed clock, so every duration below is exact.
@@ -302,7 +303,120 @@ func TestAnalytics_BuildFlowExecutionStats_BuildsTheWholeTree(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := BuildFlowExecutionStats(1, "Test Flow", tt.tasks, tt.subtasks, tt.msgchains, tt.toolcalls, tt.assistants)
+			stripExecutionMetadata(got)
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// stripExecutionMetadata clears the fields added with the Flow Execution Details
+// view so the historical tree assertions keep comparing only durations and usage.
+func stripExecutionMetadata(stats *model.FlowExecutionStats) {
+	for _, task := range stats.Tasks {
+		task.Status = ""
+		task.CreatedAt = time.Time{}
+		task.UpdatedAt = time.Time{}
+
+		for _, subtask := range task.Subtasks {
+			subtask.Status = ""
+			subtask.Type = nil
+			subtask.CreatedAt = time.Time{}
+			subtask.UpdatedAt = time.Time{}
+			subtask.BudgetSeconds = nil
+			subtask.AgentTypes = nil
+			subtask.LastToolcallName = nil
+			subtask.LastToolcallStatus = nil
+			subtask.LastActivityAt = nil
+		}
+	}
+}
+
+func TestAnalytics_BuildFlowExecutionStats_ExposesExecutionMetadata(t *testing.T) {
+	subtaskType := sql.NullString{String: "web-testing", Valid: true}
+	budget := sql.NullInt32{Int32: 300, Valid: true}
+	tasks := []database.GetTasksForFlowRow{{
+		ID: 1, Title: "Task", Status: database.TaskStatusRunning, CreatedAt: analyticsAt(0), UpdatedAt: analyticsAt(10),
+	}}
+	subtasks := []database.GetSubtasksForTasksRow{{
+		ID: 1, TaskID: 1, Title: "Subtask", Status: database.SubtaskStatusFinished, Type: subtaskType,
+		BudgetSeconds: budget, CreatedAt: analyticsAt(0), UpdatedAt: analyticsAt(10),
+	}}
+	msgchains := []database.GetMsgchainsForFlowRow{
+		{Type: database.MsgchainTypePrimaryAgent, FlowID: 1, TaskID: analyticsID(1), SubtaskID: analyticsID(1), CreatedAt: analyticsAt(0), UpdatedAt: analyticsAt(10)},
+		{Type: database.MsgchainTypeCoder, FlowID: 1, TaskID: analyticsID(1), SubtaskID: analyticsID(1), CreatedAt: analyticsAt(0), UpdatedAt: analyticsAt(4)},
+		{Type: database.MsgchainTypePrimaryAgent, FlowID: 1, TaskID: analyticsID(1), SubtaskID: analyticsID(1), CreatedAt: analyticsAt(5), UpdatedAt: analyticsAt(6)},
+	}
+	toolcalls := []database.GetToolcallsForFlowRow{
+		{ID: 1, Status: database.ToolcallStatusFinished, Name: "browser", FlowID: 1, SubtaskID: analyticsID(1), CreatedAt: analyticsAt(0), UpdatedAt: analyticsAt(2)},
+		{ID: 2, Status: database.ToolcallStatusRunning, Name: "terminal", FlowID: 1, SubtaskID: analyticsID(1), CreatedAt: analyticsAt(1), UpdatedAt: analyticsAt(3)},
+	}
+
+	got := BuildFlowExecutionStats(1, "Flow", tasks, subtasks, msgchains, toolcalls, 0)
+
+	require.Len(t, got.Tasks, 1)
+	task := got.Tasks[0]
+	assert.Equal(t, model.StatusType(database.TaskStatusRunning), task.Status)
+	assert.Equal(t, analyticsAt(0).Time, task.CreatedAt)
+	assert.Equal(t, analyticsAt(10).Time, task.UpdatedAt)
+
+	require.Len(t, task.Subtasks, 1)
+	subtask := task.Subtasks[0]
+	assert.Equal(t, model.StatusType(database.SubtaskStatusFinished), subtask.Status)
+	require.NotNil(t, subtask.Type)
+	assert.Equal(t, "web-testing", *subtask.Type)
+	require.NotNil(t, subtask.BudgetSeconds)
+	assert.Equal(t, 300, *subtask.BudgetSeconds)
+	assert.Equal(t, analyticsAt(0).Time, subtask.CreatedAt)
+	assert.Equal(t, analyticsAt(10).Time, subtask.UpdatedAt)
+	assert.Equal(t, []model.AgentType{
+		model.AgentType(database.MsgchainTypePrimaryAgent),
+		model.AgentType(database.MsgchainTypeCoder),
+	}, subtask.AgentTypes)
+	require.NotNil(t, subtask.LastToolcallName)
+	assert.Equal(t, "terminal", *subtask.LastToolcallName)
+	require.NotNil(t, subtask.LastToolcallStatus)
+	assert.Equal(t, model.ToolCallStatus(database.ToolcallStatusRunning), *subtask.LastToolcallStatus)
+	require.NotNil(t, subtask.LastActivityAt)
+	assert.Equal(t, analyticsAt(3).Time, *subtask.LastActivityAt)
+}
+
+func TestAnalytics_AgentTypesForSubtask_DeduplicatesInOrder(t *testing.T) {
+	msgchains := []database.Msgchain{
+		{Type: database.MsgchainTypePrimaryAgent, SubtaskID: analyticsID(1)},
+		{Type: database.MsgchainTypeCoder, SubtaskID: analyticsID(1)},
+		{Type: database.MsgchainTypePrimaryAgent, SubtaskID: analyticsID(1)},
+		{Type: database.MsgchainTypeAdviser, SubtaskID: analyticsID(2)},
+		{Type: database.MsgchainTypePentester},
+	}
+
+	assert.Equal(t, []model.AgentType{
+		model.AgentType(database.MsgchainTypePrimaryAgent),
+		model.AgentType(database.MsgchainTypeCoder),
+	}, AgentTypesForSubtask(msgchains, 1))
+	assert.Empty(t, AgentTypesForSubtask(msgchains, 3))
+}
+
+func TestAnalytics_LastToolcallForSubtask_PrefersAnActiveToolcall(t *testing.T) {
+	call := func(id int64, status database.ToolcallStatus, name string, created, updated int) database.Toolcall {
+		return database.Toolcall{ID: id, Status: status, Name: name, SubtaskID: analyticsID(1),
+			CreatedAt: analyticsAt(created), UpdatedAt: analyticsAt(updated)}
+	}
+	withActive := []database.Toolcall{
+		call(1, database.ToolcallStatusFinished, "browser", 0, 2),
+		call(2, database.ToolcallStatusRunning, "terminal", 1, 3),
+		call(3, database.ToolcallStatusFinished, "file_read", 4, 5),
+	}
+	withoutActive := []database.Toolcall{
+		call(1, database.ToolcallStatusFinished, "browser", 0, 2),
+		call(3, database.ToolcallStatusFailed, "file_read", 4, 5),
+	}
+
+	last := LastToolcallForSubtask(withActive, 1)
+	require.NotNil(t, last)
+	assert.Equal(t, "terminal", last.Name)
+
+	last = LastToolcallForSubtask(withoutActive, 1)
+	require.NotNil(t, last)
+	assert.Equal(t, "file_read", last.Name)
+	assert.Nil(t, LastToolcallForSubtask(withoutActive, 9))
 }

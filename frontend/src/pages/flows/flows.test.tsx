@@ -30,12 +30,14 @@ vi.mock('@/providers/flows-provider', () => ({
     useFlows: () => ({ ...provider, flowsError: undefined, isLoading: false }),
 }));
 vi.mock('@/providers/favorites-provider', () => ({ useFavorites: () => stable.favorites }));
+vi.mock('@/providers/projects-provider', () => ({ useProjects: () => ({ projects: [] }) }));
 vi.mock('@/providers/providers-provider', () => ({ useProviders: () => stable.providers }));
 vi.mock('@/hooks/use-is-own-flow', () => ({ useIsOwnFlow: () => stable.isOwnFlow }));
 
 const flow = (id: string, title: string): Flow => ({
     createdAt: '2026-10-01T10:00:00Z',
     id,
+    projects: [],
     provider: { name: 'anthropic', type: ProviderType.Anthropic },
     status: StatusType.Running,
     terminals: [],

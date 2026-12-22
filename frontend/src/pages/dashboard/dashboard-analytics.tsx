@@ -4,7 +4,7 @@ import { ChevronRight, Clock, Wrench } from 'lucide-react';
 import { memo, useDeferredValue, useMemo, useRef, useState } from 'react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from 'recharts';
 
-import type { FlowFragmentFragment, UsageStatsPeriod } from '@/graphql/types';
+import type { FlowExecutionStatsFragmentFragment, FlowFragmentFragment, UsageStatsPeriod } from '@/graphql/types';
 
 import { ChartCard, ChartTooltip, DashboardError } from '@/components/dashboard';
 import { FlowStatusBadge } from '@/components/icons/flow-status-badge';
@@ -13,9 +13,16 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Spinner } from '@/components/ui/spinner';
 import {
+    FLOW_EXECUTION_DETAILS_DESCRIPTION,
+    FLOW_EXECUTION_DETAILS_TITLE,
+    FlowExecutionCurrentLine,
+    FlowExecutionDetails,
+} from '@/features/flows/dashboard/flow-execution-details';
+import {
     FlowsDocument,
     FlowsExecutionStatsByPeriodDocument,
     FlowsStatsByPeriodDocument,
+    StatusType,
     ToolcallsStatsByPeriodDocument,
     UsageStatsByPeriodDocument,
 } from '@/graphql/types';
@@ -31,6 +38,8 @@ const CHART_COLORS = {
     bar2: 'var(--color-chart-5)',
 };
 
+const POLL_INTERVAL = 10000;
+
 const formatDateLabel = (dateString: string): string => {
     try {
         return format(new Date(dateString), 'MMM d');
@@ -40,26 +49,6 @@ const formatDateLabel = (dateString: string): string => {
 };
 
 const axisTickStyle = { fill: 'var(--color-muted-foreground)', fontSize: 12 };
-
-type FlowExecution = {
-    flowId: string;
-    flowTitle: string;
-    tasks: Array<{
-        subtasks: Array<{
-            subtaskId: string;
-            subtaskTitle: string;
-            totalDurationSeconds: number;
-            totalToolcallsCount: number;
-        }>;
-        taskId: string;
-        taskTitle: string;
-        totalDurationSeconds: number;
-        totalToolcallsCount: number;
-    }>;
-    totalAssistantsCount: number;
-    totalDurationSeconds: number;
-    totalToolcallsCount: number;
-};
 
 export function DashboardAnalytics({ period }: { period: UsageStatsPeriod }) {
     const timezone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', []);
@@ -85,14 +74,22 @@ export function DashboardAnalytics({ period }: { period: UsageStatsPeriod }) {
     } = useQuery(FlowsStatsByPeriodDocument, {
         variables: { period, timezone },
     });
+    const { data: flowsData } = useQuery(FlowsDocument);
+    const hasActiveFlow = useMemo(
+        () =>
+            (flowsData?.flows ?? []).some(
+                (flow) => flow.status === StatusType.Running || flow.status === StatusType.Waiting,
+            ),
+        [flowsData?.flows],
+    );
     const {
         data: executionStatsData,
         error: executionStatsError,
         loading: executionStatsLoading,
     } = useQuery(FlowsExecutionStatsByPeriodDocument, {
+        pollInterval: hasActiveFlow ? POLL_INTERVAL : undefined,
         variables: { period, timezone },
     });
-    const { data: flowsData } = useQuery(FlowsDocument);
 
     const flowsTooltip = useChartTooltipAnimation();
     const toolcallsTooltip = useChartTooltipAnimation();
@@ -377,8 +374,8 @@ export function DashboardAnalytics({ period }: { period: UsageStatsPeriod }) {
 
             <Card>
                 <CardHeader>
-                    <CardTitle>Flow Execution Details</CardTitle>
-                    <CardDescription>Execution time and tool calls breakdown per flow</CardDescription>
+                    <CardTitle>{FLOW_EXECUTION_DETAILS_TITLE}</CardTitle>
+                    <CardDescription>{FLOW_EXECUTION_DETAILS_DESCRIPTION}</CardDescription>
                 </CardHeader>
                 <CardContent>
                     {executionStatsLoading && !executionStatsData ? (
@@ -420,7 +417,7 @@ const FlowExecutionItem = memo(function FlowExecutionItem({
     flow,
     flowMeta,
 }: {
-    flow: FlowExecution;
+    flow: FlowExecutionStatsFragmentFragment;
     flowMeta?: FlowFragmentFragment;
 }) {
     const [isOpen, setIsOpen] = useState(false);
@@ -450,6 +447,7 @@ const FlowExecutionItem = memo(function FlowExecutionItem({
                         {flow.totalAssistantsCount > 0 &&
                             ` · ${flow.totalAssistantsCount} ${flow.totalAssistantsCount === 1 ? 'assistant' : 'assistants'}`}
                     </div>
+                    <FlowExecutionCurrentLine tasks={flow.tasks} />
                 </div>
                 <div className="text-muted-foreground flex shrink-0 items-center gap-4 pt-1 text-sm">
                     <span className="flex items-center gap-1">
@@ -463,75 +461,13 @@ const FlowExecutionItem = memo(function FlowExecutionItem({
                 </div>
             </CollapsibleTrigger>
             <CollapsibleContent>
-                <div className="ml-7 flex flex-col gap-1 border-l pl-3">
-                    {flow.tasks.map((task) => (
-                        <TaskExecutionItem
-                            key={task.taskId}
-                            task={task}
-                        />
-                    ))}
+                <div className="ml-7 border-l pl-3">
+                    <FlowExecutionDetails
+                        flowId={flow.flowId}
+                        tasks={flow.tasks}
+                    />
                 </div>
             </CollapsibleContent>
-        </Collapsible>
-    );
-});
-
-const TaskExecutionItem = memo(function TaskExecutionItem({ task }: { task: FlowExecution['tasks'][number] }) {
-    const [isOpen, setIsOpen] = useState(false);
-    const hasSubtasks = task.subtasks.length > 0;
-
-    return (
-        <Collapsible
-            onOpenChange={setIsOpen}
-            open={isOpen}
-        >
-            <CollapsibleTrigger
-                className="hover:bg-muted/50 flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-left text-sm transition-colors"
-                disabled={!hasSubtasks}
-            >
-                {hasSubtasks ? (
-                    <ChevronRight className={`size-3 shrink-0 transition-transform ${isOpen ? 'rotate-90' : ''}`} />
-                ) : (
-                    <span className="size-3 shrink-0" />
-                )}
-                <div className="text-muted-foreground flex-1 truncate">{task.taskTitle || `Task #${task.taskId}`}</div>
-                <div className="text-muted-foreground flex items-center gap-4 text-xs">
-                    <span className="flex items-center gap-1">
-                        <Clock className="size-3" />
-                        {formatDuration(task.totalDurationSeconds)}
-                    </span>
-                    <span className="flex items-center gap-1">
-                        <Wrench className="size-3" />
-                        {formatNumber(task.totalToolcallsCount)}
-                    </span>
-                </div>
-            </CollapsibleTrigger>
-            {hasSubtasks && (
-                <CollapsibleContent>
-                    <div className="ml-6 flex flex-col gap-0.5 border-l pl-3">
-                        {task.subtasks.map((subtask) => (
-                            <div
-                                className="text-muted-foreground flex items-center gap-3 px-3 py-1 text-xs"
-                                key={subtask.subtaskId}
-                            >
-                                <div className="flex-1 truncate">
-                                    {subtask.subtaskTitle || `Subtask #${subtask.subtaskId}`}
-                                </div>
-                                <div className="flex items-center gap-4">
-                                    <span className="flex items-center gap-1">
-                                        <Clock className="size-3" />
-                                        {formatDuration(subtask.totalDurationSeconds)}
-                                    </span>
-                                    <span className="flex items-center gap-1">
-                                        <Wrench className="size-3" />
-                                        {formatNumber(subtask.totalToolcallsCount)}
-                                    </span>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                </CollapsibleContent>
-            )}
         </Collapsible>
     );
 });
