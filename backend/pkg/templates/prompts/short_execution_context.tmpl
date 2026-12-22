@@ -40,7 +40,10 @@
 <id>{{.Subtask.ID}}</id>
 <title>{{.Subtask.Title}}</title>
 <description>{{.Subtask.Description}}</description>
-</current_subtask>
+{{if .SubtaskWorkOrder}}<work_order>
+{{.SubtaskWorkOrder}}
+</work_order>
+{{end}}</current_subtask>
 {{else}}
 <status>none</status>
 <message>No current subtask for this task in progress. Look at the planned subtasks below and completed subtasks above.</message>

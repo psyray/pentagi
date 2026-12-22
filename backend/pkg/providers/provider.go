@@ -549,8 +549,8 @@ func (fp *flowProvider) RefineSubtasks(ctx context.Context, taskID int64) ([]too
 		"user": {
 			"Task":              tasksInfo.Task,
 			"Tasks":             tasksInfo.Tasks,
-			"PlannedSubtasks":   subtasksInfo.Planned,
-			"CompletedSubtasks": subtasksInfo.Completed,
+			"PlannedSubtasks":   refinerSubtaskViews(subtasksInfo.Planned),
+			"CompletedSubtasks": refinerSubtaskViews(subtasksInfo.Completed),
 			"Blackboard":        fp.flowBoard().Summary(blackboardDefaultBytes),
 		},
 		"system": {

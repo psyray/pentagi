@@ -1208,6 +1208,9 @@ func (fp *flowProvider) prepareExecutionContext(ctx context.Context, taskID, sub
 	if err != nil {
 		return "", wrapErrorEndEvaluatorSpan(ctx, evaluator, "failed to summarize execution context", err)
 	}
+	if subtasksInfo.Subtask != nil {
+		executionContext = subtaskWorkOrderBlock(executionContext, *subtasksInfo.Subtask)
+	}
 
 	evaluator.End(
 		langfuse.WithEvaluatorOutput(executionContext),
@@ -1256,7 +1259,7 @@ func (fp *flowProvider) getExecutionContext(ctx context.Context, taskID, subtask
 func (fp *flowProvider) getExecutionContextBySubtask(ctx context.Context, taskID, subtaskID int64) (string, error) {
 	subtask, err := fp.db.GetSubtask(ctx, subtaskID)
 	if err == nil && subtask.TaskID == taskID && subtask.Context != "" {
-		return subtask.Context, nil
+		return subtaskWorkOrderBlock(subtask.Context, subtask), nil
 	}
 
 	return fp.getExecutionContextByTask(ctx, taskID)
@@ -1274,6 +1277,7 @@ func (fp *flowProvider) getExecutionContextByTask(ctx context.Context, taskID in
 		"Tasks":             tasksInfo.Tasks,
 		"CompletedSubtasks": subtasksInfo.Completed,
 		"Subtask":           subtasksInfo.Subtask,
+		"SubtaskWorkOrder":  subtaskWorkOrderFor(subtasksInfo.Subtask),
 		"PlannedSubtasks":   subtasksInfo.Planned,
 	})
 	if err != nil {
@@ -1307,6 +1311,7 @@ func (fp *flowProvider) getExecutionContextByFlow(ctx context.Context) (string, 
 			"Tasks":             tasks,
 			"CompletedSubtasks": subtasksInfo.Completed,
 			"Subtask":           subtasksInfo.Subtask,
+			"SubtaskWorkOrder":  subtaskWorkOrderFor(subtasksInfo.Subtask),
 			"PlannedSubtasks":   subtasksInfo.Planned,
 		})
 		if err != nil {
@@ -1321,6 +1326,7 @@ func (fp *flowProvider) getExecutionContextByFlow(ctx context.Context) (string, 
 		"Tasks":             tasks,
 		"CompletedSubtasks": subtasksInfo.Completed,
 		"Subtask":           subtasksInfo.Subtask,
+		"SubtaskWorkOrder":  subtaskWorkOrderFor(subtasksInfo.Subtask),
 		"PlannedSubtasks":   subtasksInfo.Planned,
 	})
 	if err != nil {
@@ -1347,14 +1353,22 @@ func (fp *flowProvider) subtasksToMarkdown(subtasks []tools.SubtaskInfo) string 
 // budget) as a single markdown line, or an empty string when none is set.
 func subtaskMetadataLine(subtask tools.SubtaskInfo) string {
 	var parts []string
-	if subtask.Type != "" {
-		parts = append(parts, "Type: "+subtask.Type)
+	subtaskType := tools.NormalizeSubtaskMetadata(subtask.Type)
+	if subtaskType != "" {
+		parts = append(parts, "Type: "+subtaskType)
 	}
 	if len(subtask.Evidence) > 0 {
 		parts = append(parts, "Evidence: "+strings.Join(subtask.Evidence, ", "))
 	}
-	if subtask.BudgetSeconds > 0 {
-		parts = append(parts, fmt.Sprintf("Budget: %ds", int64(subtask.BudgetSeconds)))
+	if budget := effectiveSubtaskBudgetSecondsForInfo(subtask); budget > 0 {
+		label := fmt.Sprintf("Budget: %ds", budget)
+		if subtask.BudgetSeconds <= 0 {
+			label += " (default)"
+		}
+		parts = append(parts, label)
+	}
+	if recommended := tools.RecommendedToolsLine(subtaskType); recommended != "" {
+		parts = append(parts, "Recommended tools: "+recommended)
 	}
 	if len(parts) == 0 {
 		return ""
