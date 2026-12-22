@@ -148,6 +148,12 @@ type ComplexityRoot struct {
 		ToolCallFixer func(childComplexity int) int
 	}
 
+	ArtifactRow struct {
+		Artifact   func(childComplexity int) int
+		ProducedBy func(childComplexity int) int
+		Summary    func(childComplexity int) int
+	}
+
 	Assistant struct {
 		CreatedAt func(childComplexity int) int
 		FlowID    func(childComplexity int) int
@@ -170,6 +176,44 @@ type ComplexityRoot struct {
 		ResultFormat func(childComplexity int) int
 		Thinking     func(childComplexity int) int
 		Type         func(childComplexity int) int
+	}
+
+	AttackGraph struct {
+		Edges      func(childComplexity int) int
+		Nodes      func(childComplexity int) int
+		TotalEdges func(childComplexity int) int
+		TotalNodes func(childComplexity int) int
+		Truncated  func(childComplexity int) int
+	}
+
+	AttackGraphEdge struct {
+		CreatedAt  func(childComplexity int) int
+		Fact       func(childComplexity int) int
+		SourceUUID func(childComplexity int) int
+		TargetUUID func(childComplexity int) int
+		Type       func(childComplexity int) int
+		UUID       func(childComplexity int) int
+	}
+
+	AttackGraphNode struct {
+		CreatedAt func(childComplexity int) int
+		Labels    func(childComplexity int) int
+		Name      func(childComplexity int) int
+		Summary   func(childComplexity int) int
+		UUID      func(childComplexity int) int
+	}
+
+	AttackSurfaceItem struct {
+		CreatedAt func(childComplexity int) int
+		Name      func(childComplexity int) int
+		Summary   func(childComplexity int) int
+		Type      func(childComplexity int) int
+	}
+
+	CredentialStatusRow struct {
+		Count    func(childComplexity int) int
+		Examples func(childComplexity int) int
+		Status   func(childComplexity int) int
 	}
 
 	DailyFlowsStats struct {
@@ -212,6 +256,12 @@ type ComplexityRoot struct {
 		Openai    func(childComplexity int) int
 		Qwen      func(childComplexity int) int
 		Xai       func(childComplexity int) int
+	}
+
+	DetectedCVERow struct {
+		Cve     func(childComplexity int) int
+		FoundOn func(childComplexity int) int
+		Source  func(childComplexity int) int
 	}
 
 	Flow struct {
@@ -275,8 +325,30 @@ type ComplexityRoot struct {
 		AvgDurationSeconds   func(childComplexity int) int
 		FunctionName         func(childComplexity int) int
 		IsAgent              func(childComplexity int) int
+		IsSubAgent           func(childComplexity int) int
 		TotalCount           func(childComplexity int) int
 		TotalDurationSeconds func(childComplexity int) int
+	}
+
+	GraphitiProperty struct {
+		Key   func(childComplexity int) int
+		Value func(childComplexity int) int
+	}
+
+	GraphitiTagStat struct {
+		Count func(childComplexity int) int
+		Tag   func(childComplexity int) int
+	}
+
+	GraphitiToolUsageRow struct {
+		Executions func(childComplexity int) int
+		Tool       func(childComplexity int) int
+	}
+
+	InfraMapRow struct {
+		Host    func(childComplexity int) int
+		Port    func(childComplexity int) int
+		Service func(childComplexity int) int
 	}
 
 	KnowledgeDocument struct {
@@ -391,6 +463,12 @@ type ComplexityRoot struct {
 		ValidatePrompt          func(childComplexity int, typeArg model.PromptType, template string) int
 	}
 
+	OpenPortRow struct {
+		Host    func(childComplexity int) int
+		Port    func(childComplexity int) int
+		Service func(childComplexity int) int
+	}
+
 	PromptValidationResult struct {
 		Details   func(childComplexity int) int
 		ErrorType func(childComplexity int) int
@@ -485,14 +563,27 @@ type ComplexityRoot struct {
 		AssistantLogs                   func(childComplexity int, flowID int64, assistantID int64) int
 		Assistants                      func(childComplexity int, flowID int64) int
 		Flow                            func(childComplexity int, flowID int64) int
+		FlowArtifacts                   func(childComplexity int, flowID int64) int
+		FlowAttackGraph                 func(childComplexity int, flowID int64, view model.AttackGraphView) int
+		FlowAttackSurface               func(childComplexity int, flowID int64) int
+		FlowCredentialsStatus           func(childComplexity int, flowID int64) int
+		FlowDetectedCVEs                func(childComplexity int, flowID int64) int
 		FlowFiles                       func(childComplexity int, flowID int64) int
+		FlowGraphNodeProperties         func(childComplexity int, flowID int64, uuid string) int
+		FlowGraphitiTagStats            func(childComplexity int, flowID int64) int
+		FlowGraphitiToolUsage           func(childComplexity int, flowID int64) int
+		FlowInfrastructureMap           func(childComplexity int, flowID int64) int
+		FlowOpenPorts                   func(childComplexity int, flowID int64) int
 		FlowStatsByFlow                 func(childComplexity int, flowID int64) int
 		FlowTemplate                    func(childComplexity int, templateID int64) int
 		FlowTemplates                   func(childComplexity int) int
+		FlowValidAccesses               func(childComplexity int, flowID int64) int
+		FlowVulnerabilityBreakdown      func(childComplexity int, flowID int64) int
 		Flows                           func(childComplexity int) int
 		FlowsExecutionStatsByPeriod     func(childComplexity int, period model.UsageStatsPeriod, timezone *string) int
 		FlowsStatsByPeriod              func(childComplexity int, period model.UsageStatsPeriod, timezone *string) int
 		FlowsStatsTotal                 func(childComplexity int) int
+		KgDashboardEnabled              func(childComplexity int) int
 		KnowledgeDocument               func(childComplexity int, id string) int
 		KnowledgeDocuments              func(childComplexity int, filter *model.KnowledgeFilter, withContent bool) int
 		MessageLogs                     func(childComplexity int, flowID int64) int
@@ -740,6 +831,14 @@ type ComplexityRoot struct {
 		UserID    func(childComplexity int) int
 	}
 
+	ValidAccessRow struct {
+		Access  func(childComplexity int) int
+		Account func(childComplexity int) int
+		Host    func(childComplexity int) int
+		Service func(childComplexity int) int
+		Summary func(childComplexity int) int
+	}
+
 	VectorStoreLog struct {
 		Action    func(childComplexity int) int
 		CreatedAt func(childComplexity int) int
@@ -762,6 +861,12 @@ type ComplexityRoot struct {
 		Latest    func(childComplexity int) int
 		State     func(childComplexity int) int
 		Strategy  func(childComplexity int) int
+	}
+
+	VulnBreakdownRow struct {
+		Category func(childComplexity int) int
+		Count    func(childComplexity int) int
+		Examples func(childComplexity int) int
 	}
 }
 
@@ -848,6 +953,19 @@ type QueryResolver interface {
 	KnowledgeDocuments(ctx context.Context, filter *model.KnowledgeFilter, withContent bool) ([]*model.KnowledgeDocument, error)
 	KnowledgeDocument(ctx context.Context, id string) (*model.KnowledgeDocument, error)
 	SearchKnowledge(ctx context.Context, query string, filter *model.KnowledgeFilter, limit *int) ([]*model.KnowledgeDocumentWithScore, error)
+	KgDashboardEnabled(ctx context.Context) (bool, error)
+	FlowAttackGraph(ctx context.Context, flowID int64, view model.AttackGraphView) (*model.AttackGraph, error)
+	FlowGraphNodeProperties(ctx context.Context, flowID int64, uuid string) ([]*model.GraphitiProperty, error)
+	FlowGraphitiTagStats(ctx context.Context, flowID int64) ([]*model.GraphitiTagStat, error)
+	FlowAttackSurface(ctx context.Context, flowID int64) ([]*model.AttackSurfaceItem, error)
+	FlowCredentialsStatus(ctx context.Context, flowID int64) ([]*model.CredentialStatusRow, error)
+	FlowValidAccesses(ctx context.Context, flowID int64) ([]*model.ValidAccessRow, error)
+	FlowInfrastructureMap(ctx context.Context, flowID int64) ([]*model.InfraMapRow, error)
+	FlowOpenPorts(ctx context.Context, flowID int64) ([]*model.OpenPortRow, error)
+	FlowVulnerabilityBreakdown(ctx context.Context, flowID int64) ([]*model.VulnBreakdownRow, error)
+	FlowDetectedCVEs(ctx context.Context, flowID int64) ([]*model.DetectedCVERow, error)
+	FlowGraphitiToolUsage(ctx context.Context, flowID int64) ([]*model.GraphitiToolUsageRow, error)
+	FlowArtifacts(ctx context.Context, flowID int64) ([]*model.ArtifactRow, error)
 }
 type SubscriptionResolver interface {
 	FlowCreated(ctx context.Context) (<-chan *model.Flow, error)
@@ -1392,6 +1510,25 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.AgentsPrompts.ToolCallFixer(childComplexity), true
 
+	case "ArtifactRow.artifact":
+		if e.ComplexityRoot.ArtifactRow.Artifact == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ArtifactRow.Artifact(childComplexity), true
+	case "ArtifactRow.producedBy":
+		if e.ComplexityRoot.ArtifactRow.ProducedBy == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ArtifactRow.ProducedBy(childComplexity), true
+	case "ArtifactRow.summary":
+		if e.ComplexityRoot.ArtifactRow.Summary == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ArtifactRow.Summary(childComplexity), true
+
 	case "Assistant.createdAt":
 		if e.ComplexityRoot.Assistant.CreatedAt == nil {
 			break
@@ -1501,6 +1638,149 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.AssistantLog.Type(childComplexity), true
+
+	case "AttackGraph.edges":
+		if e.ComplexityRoot.AttackGraph.Edges == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackGraph.Edges(childComplexity), true
+	case "AttackGraph.nodes":
+		if e.ComplexityRoot.AttackGraph.Nodes == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackGraph.Nodes(childComplexity), true
+	case "AttackGraph.totalEdges":
+		if e.ComplexityRoot.AttackGraph.TotalEdges == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackGraph.TotalEdges(childComplexity), true
+	case "AttackGraph.totalNodes":
+		if e.ComplexityRoot.AttackGraph.TotalNodes == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackGraph.TotalNodes(childComplexity), true
+	case "AttackGraph.truncated":
+		if e.ComplexityRoot.AttackGraph.Truncated == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackGraph.Truncated(childComplexity), true
+
+	case "AttackGraphEdge.createdAt":
+		if e.ComplexityRoot.AttackGraphEdge.CreatedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackGraphEdge.CreatedAt(childComplexity), true
+	case "AttackGraphEdge.fact":
+		if e.ComplexityRoot.AttackGraphEdge.Fact == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackGraphEdge.Fact(childComplexity), true
+	case "AttackGraphEdge.sourceUUID":
+		if e.ComplexityRoot.AttackGraphEdge.SourceUUID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackGraphEdge.SourceUUID(childComplexity), true
+	case "AttackGraphEdge.targetUUID":
+		if e.ComplexityRoot.AttackGraphEdge.TargetUUID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackGraphEdge.TargetUUID(childComplexity), true
+	case "AttackGraphEdge.type":
+		if e.ComplexityRoot.AttackGraphEdge.Type == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackGraphEdge.Type(childComplexity), true
+	case "AttackGraphEdge.uuid":
+		if e.ComplexityRoot.AttackGraphEdge.UUID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackGraphEdge.UUID(childComplexity), true
+
+	case "AttackGraphNode.createdAt":
+		if e.ComplexityRoot.AttackGraphNode.CreatedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackGraphNode.CreatedAt(childComplexity), true
+	case "AttackGraphNode.labels":
+		if e.ComplexityRoot.AttackGraphNode.Labels == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackGraphNode.Labels(childComplexity), true
+	case "AttackGraphNode.name":
+		if e.ComplexityRoot.AttackGraphNode.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackGraphNode.Name(childComplexity), true
+	case "AttackGraphNode.summary":
+		if e.ComplexityRoot.AttackGraphNode.Summary == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackGraphNode.Summary(childComplexity), true
+	case "AttackGraphNode.uuid":
+		if e.ComplexityRoot.AttackGraphNode.UUID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackGraphNode.UUID(childComplexity), true
+
+	case "AttackSurfaceItem.createdAt":
+		if e.ComplexityRoot.AttackSurfaceItem.CreatedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackSurfaceItem.CreatedAt(childComplexity), true
+	case "AttackSurfaceItem.name":
+		if e.ComplexityRoot.AttackSurfaceItem.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackSurfaceItem.Name(childComplexity), true
+	case "AttackSurfaceItem.summary":
+		if e.ComplexityRoot.AttackSurfaceItem.Summary == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackSurfaceItem.Summary(childComplexity), true
+	case "AttackSurfaceItem.type":
+		if e.ComplexityRoot.AttackSurfaceItem.Type == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AttackSurfaceItem.Type(childComplexity), true
+
+	case "CredentialStatusRow.count":
+		if e.ComplexityRoot.CredentialStatusRow.Count == nil {
+			break
+		}
+
+		return e.ComplexityRoot.CredentialStatusRow.Count(childComplexity), true
+	case "CredentialStatusRow.examples":
+		if e.ComplexityRoot.CredentialStatusRow.Examples == nil {
+			break
+		}
+
+		return e.ComplexityRoot.CredentialStatusRow.Examples(childComplexity), true
+	case "CredentialStatusRow.status":
+		if e.ComplexityRoot.CredentialStatusRow.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.CredentialStatusRow.Status(childComplexity), true
 
 	case "DailyFlowsStats.date":
 		if e.ComplexityRoot.DailyFlowsStats.Date == nil {
@@ -1651,6 +1931,25 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.DefaultProvidersConfig.Xai(childComplexity), true
+
+	case "DetectedCVERow.cve":
+		if e.ComplexityRoot.DetectedCVERow.Cve == nil {
+			break
+		}
+
+		return e.ComplexityRoot.DetectedCVERow.Cve(childComplexity), true
+	case "DetectedCVERow.foundOn":
+		if e.ComplexityRoot.DetectedCVERow.FoundOn == nil {
+			break
+		}
+
+		return e.ComplexityRoot.DetectedCVERow.FoundOn(childComplexity), true
+	case "DetectedCVERow.source":
+		if e.ComplexityRoot.DetectedCVERow.Source == nil {
+			break
+		}
+
+		return e.ComplexityRoot.DetectedCVERow.Source(childComplexity), true
 
 	case "Flow.createdAt":
 		if e.ComplexityRoot.Flow.CreatedAt == nil {
@@ -1893,6 +2192,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.FunctionToolcallsStats.IsAgent(childComplexity), true
+	case "FunctionToolcallsStats.isSubAgent":
+		if e.ComplexityRoot.FunctionToolcallsStats.IsSubAgent == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FunctionToolcallsStats.IsSubAgent(childComplexity), true
 	case "FunctionToolcallsStats.totalCount":
 		if e.ComplexityRoot.FunctionToolcallsStats.TotalCount == nil {
 			break
@@ -1905,6 +2210,64 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.FunctionToolcallsStats.TotalDurationSeconds(childComplexity), true
+
+	case "GraphitiProperty.key":
+		if e.ComplexityRoot.GraphitiProperty.Key == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphitiProperty.Key(childComplexity), true
+	case "GraphitiProperty.value":
+		if e.ComplexityRoot.GraphitiProperty.Value == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphitiProperty.Value(childComplexity), true
+
+	case "GraphitiTagStat.count":
+		if e.ComplexityRoot.GraphitiTagStat.Count == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphitiTagStat.Count(childComplexity), true
+	case "GraphitiTagStat.tag":
+		if e.ComplexityRoot.GraphitiTagStat.Tag == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphitiTagStat.Tag(childComplexity), true
+
+	case "GraphitiToolUsageRow.executions":
+		if e.ComplexityRoot.GraphitiToolUsageRow.Executions == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphitiToolUsageRow.Executions(childComplexity), true
+	case "GraphitiToolUsageRow.tool":
+		if e.ComplexityRoot.GraphitiToolUsageRow.Tool == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphitiToolUsageRow.Tool(childComplexity), true
+
+	case "InfraMapRow.host":
+		if e.ComplexityRoot.InfraMapRow.Host == nil {
+			break
+		}
+
+		return e.ComplexityRoot.InfraMapRow.Host(childComplexity), true
+	case "InfraMapRow.port":
+		if e.ComplexityRoot.InfraMapRow.Port == nil {
+			break
+		}
+
+		return e.ComplexityRoot.InfraMapRow.Port(childComplexity), true
+	case "InfraMapRow.service":
+		if e.ComplexityRoot.InfraMapRow.Service == nil {
+			break
+		}
+
+		return e.ComplexityRoot.InfraMapRow.Service(childComplexity), true
 
 	case "KnowledgeDocument.answerType":
 		if e.ComplexityRoot.KnowledgeDocument.AnswerType == nil {
@@ -2585,6 +2948,25 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.Mutation.ValidatePrompt(childComplexity, args["type"].(model.PromptType), args["template"].(string)), true
 
+	case "OpenPortRow.host":
+		if e.ComplexityRoot.OpenPortRow.Host == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OpenPortRow.Host(childComplexity), true
+	case "OpenPortRow.port":
+		if e.ComplexityRoot.OpenPortRow.Port == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OpenPortRow.Port(childComplexity), true
+	case "OpenPortRow.service":
+		if e.ComplexityRoot.OpenPortRow.Service == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OpenPortRow.Service(childComplexity), true
+
 	case "PromptValidationResult.details":
 		if e.ComplexityRoot.PromptValidationResult.Details == nil {
 			break
@@ -3015,6 +3397,61 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.Flow(childComplexity, args["flowId"].(int64)), true
+	case "Query.flowArtifacts":
+		if e.ComplexityRoot.Query.FlowArtifacts == nil {
+			break
+		}
+
+		args, err := ec.field_Query_flowArtifacts_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.FlowArtifacts(childComplexity, args["flowId"].(int64)), true
+	case "Query.flowAttackGraph":
+		if e.ComplexityRoot.Query.FlowAttackGraph == nil {
+			break
+		}
+
+		args, err := ec.field_Query_flowAttackGraph_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.FlowAttackGraph(childComplexity, args["flowId"].(int64), args["view"].(model.AttackGraphView)), true
+	case "Query.flowAttackSurface":
+		if e.ComplexityRoot.Query.FlowAttackSurface == nil {
+			break
+		}
+
+		args, err := ec.field_Query_flowAttackSurface_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.FlowAttackSurface(childComplexity, args["flowId"].(int64)), true
+	case "Query.flowCredentialsStatus":
+		if e.ComplexityRoot.Query.FlowCredentialsStatus == nil {
+			break
+		}
+
+		args, err := ec.field_Query_flowCredentialsStatus_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.FlowCredentialsStatus(childComplexity, args["flowId"].(int64)), true
+	case "Query.flowDetectedCVEs":
+		if e.ComplexityRoot.Query.FlowDetectedCVEs == nil {
+			break
+		}
+
+		args, err := ec.field_Query_flowDetectedCVEs_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.FlowDetectedCVEs(childComplexity, args["flowId"].(int64)), true
 	case "Query.flowFiles":
 		if e.ComplexityRoot.Query.FlowFiles == nil {
 			break
@@ -3026,6 +3463,61 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.FlowFiles(childComplexity, args["flowId"].(int64)), true
+	case "Query.flowGraphNodeProperties":
+		if e.ComplexityRoot.Query.FlowGraphNodeProperties == nil {
+			break
+		}
+
+		args, err := ec.field_Query_flowGraphNodeProperties_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.FlowGraphNodeProperties(childComplexity, args["flowId"].(int64), args["uuid"].(string)), true
+	case "Query.flowGraphitiTagStats":
+		if e.ComplexityRoot.Query.FlowGraphitiTagStats == nil {
+			break
+		}
+
+		args, err := ec.field_Query_flowGraphitiTagStats_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.FlowGraphitiTagStats(childComplexity, args["flowId"].(int64)), true
+	case "Query.flowGraphitiToolUsage":
+		if e.ComplexityRoot.Query.FlowGraphitiToolUsage == nil {
+			break
+		}
+
+		args, err := ec.field_Query_flowGraphitiToolUsage_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.FlowGraphitiToolUsage(childComplexity, args["flowId"].(int64)), true
+	case "Query.flowInfrastructureMap":
+		if e.ComplexityRoot.Query.FlowInfrastructureMap == nil {
+			break
+		}
+
+		args, err := ec.field_Query_flowInfrastructureMap_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.FlowInfrastructureMap(childComplexity, args["flowId"].(int64)), true
+	case "Query.flowOpenPorts":
+		if e.ComplexityRoot.Query.FlowOpenPorts == nil {
+			break
+		}
+
+		args, err := ec.field_Query_flowOpenPorts_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.FlowOpenPorts(childComplexity, args["flowId"].(int64)), true
 	case "Query.flowStatsByFlow":
 		if e.ComplexityRoot.Query.FlowStatsByFlow == nil {
 			break
@@ -3054,6 +3546,28 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.FlowTemplates(childComplexity), true
+	case "Query.flowValidAccesses":
+		if e.ComplexityRoot.Query.FlowValidAccesses == nil {
+			break
+		}
+
+		args, err := ec.field_Query_flowValidAccesses_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.FlowValidAccesses(childComplexity, args["flowId"].(int64)), true
+	case "Query.flowVulnerabilityBreakdown":
+		if e.ComplexityRoot.Query.FlowVulnerabilityBreakdown == nil {
+			break
+		}
+
+		args, err := ec.field_Query_flowVulnerabilityBreakdown_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.FlowVulnerabilityBreakdown(childComplexity, args["flowId"].(int64)), true
 	case "Query.flows":
 		if e.ComplexityRoot.Query.Flows == nil {
 			break
@@ -3089,6 +3603,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.Query.FlowsStatsTotal(childComplexity), true
 
+	case "Query.kgDashboardEnabled":
+		if e.ComplexityRoot.Query.KgDashboardEnabled == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.KgDashboardEnabled(childComplexity), true
 	case "Query.knowledgeDocument":
 		if e.ComplexityRoot.Query.KnowledgeDocument == nil {
 			break
@@ -4422,6 +4942,37 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.UserResource.UserID(childComplexity), true
 
+	case "ValidAccessRow.access":
+		if e.ComplexityRoot.ValidAccessRow.Access == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ValidAccessRow.Access(childComplexity), true
+	case "ValidAccessRow.account":
+		if e.ComplexityRoot.ValidAccessRow.Account == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ValidAccessRow.Account(childComplexity), true
+	case "ValidAccessRow.host":
+		if e.ComplexityRoot.ValidAccessRow.Host == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ValidAccessRow.Host(childComplexity), true
+	case "ValidAccessRow.service":
+		if e.ComplexityRoot.ValidAccessRow.Service == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ValidAccessRow.Service(childComplexity), true
+	case "ValidAccessRow.summary":
+		if e.ComplexityRoot.ValidAccessRow.Summary == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ValidAccessRow.Summary(childComplexity), true
+
 	case "VectorStoreLog.action":
 		if e.ComplexityRoot.VectorStoreLog.Action == nil {
 			break
@@ -4531,6 +5082,25 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.VersionInfo.Strategy(childComplexity), true
+
+	case "VulnBreakdownRow.category":
+		if e.ComplexityRoot.VulnBreakdownRow.Category == nil {
+			break
+		}
+
+		return e.ComplexityRoot.VulnBreakdownRow.Category(childComplexity), true
+	case "VulnBreakdownRow.count":
+		if e.ComplexityRoot.VulnBreakdownRow.Count == nil {
+			break
+		}
+
+		return e.ComplexityRoot.VulnBreakdownRow.Count(childComplexity), true
+	case "VulnBreakdownRow.examples":
+		if e.ComplexityRoot.VulnBreakdownRow.Examples == nil {
+			break
+		}
+
+		return e.ComplexityRoot.VulnBreakdownRow.Examples(childComplexity), true
 
 	}
 	return 0, false
@@ -4880,6 +5450,18 @@ func (ec *executionContext) childFields_AgentsPrompts(ctx context.Context, field
 	return nil, fmt.Errorf("no field named %q was found under type AgentsPrompts", field.Name)
 }
 
+func (ec *executionContext) childFields_ArtifactRow(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "artifact":
+		return ec.fieldContext_ArtifactRow_artifact(ctx, field)
+	case "producedBy":
+		return ec.fieldContext_ArtifactRow_producedBy(ctx, field)
+	case "summary":
+		return ec.fieldContext_ArtifactRow_summary(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ArtifactRow", field.Name)
+}
+
 func (ec *executionContext) childFields_Assistant(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
 	case "id":
@@ -4926,6 +5508,82 @@ func (ec *executionContext) childFields_AssistantLog(ctx context.Context, field 
 		return ec.fieldContext_AssistantLog_createdAt(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type AssistantLog", field.Name)
+}
+
+func (ec *executionContext) childFields_AttackGraph(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "nodes":
+		return ec.fieldContext_AttackGraph_nodes(ctx, field)
+	case "edges":
+		return ec.fieldContext_AttackGraph_edges(ctx, field)
+	case "totalNodes":
+		return ec.fieldContext_AttackGraph_totalNodes(ctx, field)
+	case "totalEdges":
+		return ec.fieldContext_AttackGraph_totalEdges(ctx, field)
+	case "truncated":
+		return ec.fieldContext_AttackGraph_truncated(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type AttackGraph", field.Name)
+}
+
+func (ec *executionContext) childFields_AttackGraphEdge(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "uuid":
+		return ec.fieldContext_AttackGraphEdge_uuid(ctx, field)
+	case "type":
+		return ec.fieldContext_AttackGraphEdge_type(ctx, field)
+	case "fact":
+		return ec.fieldContext_AttackGraphEdge_fact(ctx, field)
+	case "sourceUUID":
+		return ec.fieldContext_AttackGraphEdge_sourceUUID(ctx, field)
+	case "targetUUID":
+		return ec.fieldContext_AttackGraphEdge_targetUUID(ctx, field)
+	case "createdAt":
+		return ec.fieldContext_AttackGraphEdge_createdAt(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type AttackGraphEdge", field.Name)
+}
+
+func (ec *executionContext) childFields_AttackGraphNode(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "uuid":
+		return ec.fieldContext_AttackGraphNode_uuid(ctx, field)
+	case "labels":
+		return ec.fieldContext_AttackGraphNode_labels(ctx, field)
+	case "name":
+		return ec.fieldContext_AttackGraphNode_name(ctx, field)
+	case "summary":
+		return ec.fieldContext_AttackGraphNode_summary(ctx, field)
+	case "createdAt":
+		return ec.fieldContext_AttackGraphNode_createdAt(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type AttackGraphNode", field.Name)
+}
+
+func (ec *executionContext) childFields_AttackSurfaceItem(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "type":
+		return ec.fieldContext_AttackSurfaceItem_type(ctx, field)
+	case "name":
+		return ec.fieldContext_AttackSurfaceItem_name(ctx, field)
+	case "summary":
+		return ec.fieldContext_AttackSurfaceItem_summary(ctx, field)
+	case "createdAt":
+		return ec.fieldContext_AttackSurfaceItem_createdAt(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type AttackSurfaceItem", field.Name)
+}
+
+func (ec *executionContext) childFields_CredentialStatusRow(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "status":
+		return ec.fieldContext_CredentialStatusRow_status(ctx, field)
+	case "count":
+		return ec.fieldContext_CredentialStatusRow_count(ctx, field)
+	case "examples":
+		return ec.fieldContext_CredentialStatusRow_examples(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type CredentialStatusRow", field.Name)
 }
 
 func (ec *executionContext) childFields_DailyFlowsStats(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -5010,6 +5668,18 @@ func (ec *executionContext) childFields_DefaultProvidersConfig(ctx context.Conte
 		return ec.fieldContext_DefaultProvidersConfig_xai(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type DefaultProvidersConfig", field.Name)
+}
+
+func (ec *executionContext) childFields_DetectedCVERow(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "cve":
+		return ec.fieldContext_DetectedCVERow_cve(ctx, field)
+	case "foundOn":
+		return ec.fieldContext_DetectedCVERow_foundOn(ctx, field)
+	case "source":
+		return ec.fieldContext_DetectedCVERow_source(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type DetectedCVERow", field.Name)
 }
 
 func (ec *executionContext) childFields_Flow(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -5132,6 +5802,8 @@ func (ec *executionContext) childFields_FunctionToolcallsStats(ctx context.Conte
 		return ec.fieldContext_FunctionToolcallsStats_functionName(ctx, field)
 	case "isAgent":
 		return ec.fieldContext_FunctionToolcallsStats_isAgent(ctx, field)
+	case "isSubAgent":
+		return ec.fieldContext_FunctionToolcallsStats_isSubAgent(ctx, field)
 	case "totalCount":
 		return ec.fieldContext_FunctionToolcallsStats_totalCount(ctx, field)
 	case "totalDurationSeconds":
@@ -5140,6 +5812,48 @@ func (ec *executionContext) childFields_FunctionToolcallsStats(ctx context.Conte
 		return ec.fieldContext_FunctionToolcallsStats_avgDurationSeconds(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type FunctionToolcallsStats", field.Name)
+}
+
+func (ec *executionContext) childFields_GraphitiProperty(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "key":
+		return ec.fieldContext_GraphitiProperty_key(ctx, field)
+	case "value":
+		return ec.fieldContext_GraphitiProperty_value(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type GraphitiProperty", field.Name)
+}
+
+func (ec *executionContext) childFields_GraphitiTagStat(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "tag":
+		return ec.fieldContext_GraphitiTagStat_tag(ctx, field)
+	case "count":
+		return ec.fieldContext_GraphitiTagStat_count(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type GraphitiTagStat", field.Name)
+}
+
+func (ec *executionContext) childFields_GraphitiToolUsageRow(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "tool":
+		return ec.fieldContext_GraphitiToolUsageRow_tool(ctx, field)
+	case "executions":
+		return ec.fieldContext_GraphitiToolUsageRow_executions(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type GraphitiToolUsageRow", field.Name)
+}
+
+func (ec *executionContext) childFields_InfraMapRow(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "host":
+		return ec.fieldContext_InfraMapRow_host(ctx, field)
+	case "port":
+		return ec.fieldContext_InfraMapRow_port(ctx, field)
+	case "service":
+		return ec.fieldContext_InfraMapRow_service(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type InfraMapRow", field.Name)
 }
 
 func (ec *executionContext) childFields_KnowledgeDocument(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -5294,6 +6008,18 @@ func (ec *executionContext) childFields_ModelUsageStats(ctx context.Context, fie
 		return ec.fieldContext_ModelUsageStats_stats(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type ModelUsageStats", field.Name)
+}
+
+func (ec *executionContext) childFields_OpenPortRow(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "port":
+		return ec.fieldContext_OpenPortRow_port(ctx, field)
+	case "service":
+		return ec.fieldContext_OpenPortRow_service(ctx, field)
+	case "host":
+		return ec.fieldContext_OpenPortRow_host(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type OpenPortRow", field.Name)
 }
 
 func (ec *executionContext) childFields_PromptValidationResult(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -5818,6 +6544,22 @@ func (ec *executionContext) childFields_UserResource(ctx context.Context, field 
 	return nil, fmt.Errorf("no field named %q was found under type UserResource", field.Name)
 }
 
+func (ec *executionContext) childFields_ValidAccessRow(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "access":
+		return ec.fieldContext_ValidAccessRow_access(ctx, field)
+	case "account":
+		return ec.fieldContext_ValidAccessRow_account(ctx, field)
+	case "host":
+		return ec.fieldContext_ValidAccessRow_host(ctx, field)
+	case "service":
+		return ec.fieldContext_ValidAccessRow_service(ctx, field)
+	case "summary":
+		return ec.fieldContext_ValidAccessRow_summary(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ValidAccessRow", field.Name)
+}
+
 func (ec *executionContext) childFields_VectorStoreLog(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
 	case "id":
@@ -5864,6 +6606,18 @@ func (ec *executionContext) childFields_VersionInfo(ctx context.Context, field g
 		return ec.fieldContext_VersionInfo_failedAt(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type VersionInfo", field.Name)
+}
+
+func (ec *executionContext) childFields_VulnBreakdownRow(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "category":
+		return ec.fieldContext_VulnBreakdownRow_category(ctx, field)
+	case "count":
+		return ec.fieldContext_VulnBreakdownRow_count(ctx, field)
+	case "examples":
+		return ec.fieldContext_VulnBreakdownRow_examples(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type VulnBreakdownRow", field.Name)
 }
 
 func (ec *executionContext) childFields___Directive(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -6756,7 +7510,163 @@ func (ec *executionContext) field_Query_assistants_args(ctx context.Context, raw
 	return args, nil
 }
 
+func (ec *executionContext) field_Query_flowArtifacts_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "flowId",
+		func(ctx context.Context, v any) (int64, error) {
+			return ec.unmarshalNID2int64(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["flowId"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_flowAttackGraph_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "flowId",
+		func(ctx context.Context, v any) (int64, error) {
+			return ec.unmarshalNID2int64(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["flowId"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "view",
+		func(ctx context.Context, v any) (model.AttackGraphView, error) {
+			return ec.unmarshalNAttackGraphView2pentagiᚋpkgᚋgraphᚋmodelᚐAttackGraphView(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["view"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_flowAttackSurface_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "flowId",
+		func(ctx context.Context, v any) (int64, error) {
+			return ec.unmarshalNID2int64(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["flowId"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_flowCredentialsStatus_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "flowId",
+		func(ctx context.Context, v any) (int64, error) {
+			return ec.unmarshalNID2int64(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["flowId"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_flowDetectedCVEs_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "flowId",
+		func(ctx context.Context, v any) (int64, error) {
+			return ec.unmarshalNID2int64(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["flowId"] = arg0
+	return args, nil
+}
+
 func (ec *executionContext) field_Query_flowFiles_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "flowId",
+		func(ctx context.Context, v any) (int64, error) {
+			return ec.unmarshalNID2int64(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["flowId"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_flowGraphNodeProperties_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "flowId",
+		func(ctx context.Context, v any) (int64, error) {
+			return ec.unmarshalNID2int64(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["flowId"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "uuid",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNString2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["uuid"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_flowGraphitiTagStats_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "flowId",
+		func(ctx context.Context, v any) (int64, error) {
+			return ec.unmarshalNID2int64(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["flowId"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_flowGraphitiToolUsage_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "flowId",
+		func(ctx context.Context, v any) (int64, error) {
+			return ec.unmarshalNID2int64(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["flowId"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_flowInfrastructureMap_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "flowId",
+		func(ctx context.Context, v any) (int64, error) {
+			return ec.unmarshalNID2int64(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["flowId"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_flowOpenPorts_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
 	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "flowId",
@@ -6795,6 +7705,34 @@ func (ec *executionContext) field_Query_flowTemplate_args(ctx context.Context, r
 		return nil, err
 	}
 	args["templateId"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_flowValidAccesses_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "flowId",
+		func(ctx context.Context, v any) (int64, error) {
+			return ec.unmarshalNID2int64(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["flowId"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_flowVulnerabilityBreakdown_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "flowId",
+		func(ctx context.Context, v any) (int64, error) {
+			return ec.unmarshalNID2int64(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["flowId"] = arg0
 	return args, nil
 }
 
@@ -9614,6 +10552,75 @@ func (ec *executionContext) fieldContext_AgentsPrompts_summarizer(_ context.Cont
 	return fc, nil
 }
 
+func (ec *executionContext) _ArtifactRow_artifact(ctx context.Context, field graphql.CollectedField, obj *model.ArtifactRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ArtifactRow_artifact(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Artifact, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ArtifactRow_artifact(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ArtifactRow", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _ArtifactRow_producedBy(ctx context.Context, field graphql.CollectedField, obj *model.ArtifactRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ArtifactRow_producedBy(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ProducedBy, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ArtifactRow_producedBy(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ArtifactRow", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _ArtifactRow_summary(ctx context.Context, field graphql.CollectedField, obj *model.ArtifactRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ArtifactRow_summary(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Summary, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ArtifactRow_summary(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ArtifactRow", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
 func (ec *executionContext) _Assistant_id(ctx context.Context, field graphql.CollectedField, obj *model.Assistant) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -10035,6 +11042,553 @@ func (ec *executionContext) _AssistantLog_createdAt(ctx context.Context, field g
 }
 func (ec *executionContext) fieldContext_AssistantLog_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("AssistantLog", field, false, false, errors.New("field of type Time does not have child fields"))
+}
+
+func (ec *executionContext) _AttackGraph_nodes(ctx context.Context, field graphql.CollectedField, obj *model.AttackGraph) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackGraph_nodes(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Nodes, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*model.AttackGraphNode) graphql.Marshaler {
+			return ec.marshalNAttackGraphNode2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐAttackGraphNodeᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackGraph_nodes(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "AttackGraph",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_AttackGraphNode(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _AttackGraph_edges(ctx context.Context, field graphql.CollectedField, obj *model.AttackGraph) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackGraph_edges(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Edges, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*model.AttackGraphEdge) graphql.Marshaler {
+			return ec.marshalNAttackGraphEdge2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐAttackGraphEdgeᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackGraph_edges(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "AttackGraph",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_AttackGraphEdge(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _AttackGraph_totalNodes(ctx context.Context, field graphql.CollectedField, obj *model.AttackGraph) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackGraph_totalNodes(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.TotalNodes, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackGraph_totalNodes(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackGraph", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _AttackGraph_totalEdges(ctx context.Context, field graphql.CollectedField, obj *model.AttackGraph) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackGraph_totalEdges(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.TotalEdges, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackGraph_totalEdges(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackGraph", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _AttackGraph_truncated(ctx context.Context, field graphql.CollectedField, obj *model.AttackGraph) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackGraph_truncated(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Truncated, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackGraph_truncated(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackGraph", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _AttackGraphEdge_uuid(ctx context.Context, field graphql.CollectedField, obj *model.AttackGraphEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackGraphEdge_uuid(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.UUID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackGraphEdge_uuid(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackGraphEdge", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _AttackGraphEdge_type(ctx context.Context, field graphql.CollectedField, obj *model.AttackGraphEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackGraphEdge_type(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Type, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackGraphEdge_type(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackGraphEdge", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _AttackGraphEdge_fact(ctx context.Context, field graphql.CollectedField, obj *model.AttackGraphEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackGraphEdge_fact(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Fact, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackGraphEdge_fact(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackGraphEdge", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _AttackGraphEdge_sourceUUID(ctx context.Context, field graphql.CollectedField, obj *model.AttackGraphEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackGraphEdge_sourceUUID(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.SourceUUID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackGraphEdge_sourceUUID(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackGraphEdge", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _AttackGraphEdge_targetUUID(ctx context.Context, field graphql.CollectedField, obj *model.AttackGraphEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackGraphEdge_targetUUID(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.TargetUUID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackGraphEdge_targetUUID(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackGraphEdge", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _AttackGraphEdge_createdAt(ctx context.Context, field graphql.CollectedField, obj *model.AttackGraphEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackGraphEdge_createdAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *time.Time) graphql.Marshaler {
+			return ec.marshalOTime2ᚖtimeᚐTime(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_AttackGraphEdge_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackGraphEdge", field, false, false, errors.New("field of type Time does not have child fields"))
+}
+
+func (ec *executionContext) _AttackGraphNode_uuid(ctx context.Context, field graphql.CollectedField, obj *model.AttackGraphNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackGraphNode_uuid(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.UUID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackGraphNode_uuid(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackGraphNode", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _AttackGraphNode_labels(ctx context.Context, field graphql.CollectedField, obj *model.AttackGraphNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackGraphNode_labels(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Labels, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackGraphNode_labels(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackGraphNode", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _AttackGraphNode_name(ctx context.Context, field graphql.CollectedField, obj *model.AttackGraphNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackGraphNode_name(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackGraphNode_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackGraphNode", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _AttackGraphNode_summary(ctx context.Context, field graphql.CollectedField, obj *model.AttackGraphNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackGraphNode_summary(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Summary, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackGraphNode_summary(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackGraphNode", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _AttackGraphNode_createdAt(ctx context.Context, field graphql.CollectedField, obj *model.AttackGraphNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackGraphNode_createdAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *time.Time) graphql.Marshaler {
+			return ec.marshalOTime2ᚖtimeᚐTime(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_AttackGraphNode_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackGraphNode", field, false, false, errors.New("field of type Time does not have child fields"))
+}
+
+func (ec *executionContext) _AttackSurfaceItem_type(ctx context.Context, field graphql.CollectedField, obj *model.AttackSurfaceItem) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackSurfaceItem_type(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Type, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackSurfaceItem_type(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackSurfaceItem", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _AttackSurfaceItem_name(ctx context.Context, field graphql.CollectedField, obj *model.AttackSurfaceItem) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackSurfaceItem_name(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackSurfaceItem_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackSurfaceItem", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _AttackSurfaceItem_summary(ctx context.Context, field graphql.CollectedField, obj *model.AttackSurfaceItem) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackSurfaceItem_summary(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Summary, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AttackSurfaceItem_summary(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackSurfaceItem", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _AttackSurfaceItem_createdAt(ctx context.Context, field graphql.CollectedField, obj *model.AttackSurfaceItem) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AttackSurfaceItem_createdAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *time.Time) graphql.Marshaler {
+			return ec.marshalOTime2ᚖtimeᚐTime(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_AttackSurfaceItem_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AttackSurfaceItem", field, false, false, errors.New("field of type Time does not have child fields"))
+}
+
+func (ec *executionContext) _CredentialStatusRow_status(ctx context.Context, field graphql.CollectedField, obj *model.CredentialStatusRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_CredentialStatusRow_status(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v model.CredentialStatus) graphql.Marshaler {
+			return ec.marshalNCredentialStatus2pentagiᚋpkgᚋgraphᚋmodelᚐCredentialStatus(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_CredentialStatusRow_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("CredentialStatusRow", field, false, false, errors.New("field of type CredentialStatus does not have child fields"))
+}
+
+func (ec *executionContext) _CredentialStatusRow_count(ctx context.Context, field graphql.CollectedField, obj *model.CredentialStatusRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_CredentialStatusRow_count(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Count, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_CredentialStatusRow_count(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("CredentialStatusRow", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _CredentialStatusRow_examples(ctx context.Context, field graphql.CollectedField, obj *model.CredentialStatusRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_CredentialStatusRow_examples(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Examples, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_CredentialStatusRow_examples(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("CredentialStatusRow", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
 func (ec *executionContext) _DailyFlowsStats_date(ctx context.Context, field graphql.CollectedField, obj *model.DailyFlowsStats) (ret graphql.Marshaler) {
@@ -10749,6 +12303,75 @@ func (ec *executionContext) fieldContext_DefaultProvidersConfig_xai(_ context.Co
 		},
 	}
 	return fc, nil
+}
+
+func (ec *executionContext) _DetectedCVERow_cve(ctx context.Context, field graphql.CollectedField, obj *model.DetectedCVERow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_DetectedCVERow_cve(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Cve, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_DetectedCVERow_cve(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("DetectedCVERow", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _DetectedCVERow_foundOn(ctx context.Context, field graphql.CollectedField, obj *model.DetectedCVERow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_DetectedCVERow_foundOn(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.FoundOn, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_DetectedCVERow_foundOn(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("DetectedCVERow", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _DetectedCVERow_source(ctx context.Context, field graphql.CollectedField, obj *model.DetectedCVERow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_DetectedCVERow_source(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Source, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_DetectedCVERow_source(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("DetectedCVERow", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
 func (ec *executionContext) _Flow_id(ctx context.Context, field graphql.CollectedField, obj *model.Flow) (ret graphql.Marshaler) {
@@ -11670,6 +13293,29 @@ func (ec *executionContext) fieldContext_FunctionToolcallsStats_isAgent(_ contex
 	return graphql.NewScalarFieldContext("FunctionToolcallsStats", field, false, false, errors.New("field of type Boolean does not have child fields"))
 }
 
+func (ec *executionContext) _FunctionToolcallsStats_isSubAgent(ctx context.Context, field graphql.CollectedField, obj *model.FunctionToolcallsStats) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_FunctionToolcallsStats_isSubAgent(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.IsSubAgent, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_FunctionToolcallsStats_isSubAgent(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("FunctionToolcallsStats", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
 func (ec *executionContext) _FunctionToolcallsStats_totalCount(ctx context.Context, field graphql.CollectedField, obj *model.FunctionToolcallsStats) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -11737,6 +13383,213 @@ func (ec *executionContext) _FunctionToolcallsStats_avgDurationSeconds(ctx conte
 }
 func (ec *executionContext) fieldContext_FunctionToolcallsStats_avgDurationSeconds(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("FunctionToolcallsStats", field, false, false, errors.New("field of type Float does not have child fields"))
+}
+
+func (ec *executionContext) _GraphitiProperty_key(ctx context.Context, field graphql.CollectedField, obj *model.GraphitiProperty) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphitiProperty_key(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Key, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GraphitiProperty_key(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GraphitiProperty", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _GraphitiProperty_value(ctx context.Context, field graphql.CollectedField, obj *model.GraphitiProperty) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphitiProperty_value(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Value, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GraphitiProperty_value(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GraphitiProperty", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _GraphitiTagStat_tag(ctx context.Context, field graphql.CollectedField, obj *model.GraphitiTagStat) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphitiTagStat_tag(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Tag, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GraphitiTagStat_tag(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GraphitiTagStat", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _GraphitiTagStat_count(ctx context.Context, field graphql.CollectedField, obj *model.GraphitiTagStat) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphitiTagStat_count(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Count, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GraphitiTagStat_count(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GraphitiTagStat", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _GraphitiToolUsageRow_tool(ctx context.Context, field graphql.CollectedField, obj *model.GraphitiToolUsageRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphitiToolUsageRow_tool(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Tool, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GraphitiToolUsageRow_tool(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GraphitiToolUsageRow", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _GraphitiToolUsageRow_executions(ctx context.Context, field graphql.CollectedField, obj *model.GraphitiToolUsageRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphitiToolUsageRow_executions(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Executions, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GraphitiToolUsageRow_executions(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GraphitiToolUsageRow", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _InfraMapRow_host(ctx context.Context, field graphql.CollectedField, obj *model.InfraMapRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_InfraMapRow_host(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Host, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_InfraMapRow_host(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("InfraMapRow", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _InfraMapRow_port(ctx context.Context, field graphql.CollectedField, obj *model.InfraMapRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_InfraMapRow_port(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Port, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_InfraMapRow_port(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("InfraMapRow", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _InfraMapRow_service(ctx context.Context, field graphql.CollectedField, obj *model.InfraMapRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_InfraMapRow_service(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Service, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_InfraMapRow_service(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("InfraMapRow", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
 func (ec *executionContext) _KnowledgeDocument_id(ctx context.Context, field graphql.CollectedField, obj *model.KnowledgeDocument) (ret graphql.Marshaler) {
@@ -14409,6 +16262,75 @@ func (ec *executionContext) fieldContext_Mutation_anonymizeText(ctx context.Cont
 		return fc, err
 	}
 	return fc, nil
+}
+
+func (ec *executionContext) _OpenPortRow_port(ctx context.Context, field graphql.CollectedField, obj *model.OpenPortRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OpenPortRow_port(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Port, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OpenPortRow_port(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OpenPortRow", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OpenPortRow_service(ctx context.Context, field graphql.CollectedField, obj *model.OpenPortRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OpenPortRow_service(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Service, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OpenPortRow_service(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OpenPortRow", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OpenPortRow_host(ctx context.Context, field graphql.CollectedField, obj *model.OpenPortRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OpenPortRow_host(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Host, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OpenPortRow_host(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OpenPortRow", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
 func (ec *executionContext) _PromptValidationResult_result(ctx context.Context, field graphql.CollectedField, obj *model.PromptValidationResult) (ret graphql.Marshaler) {
@@ -17835,6 +19757,557 @@ func (ec *executionContext) fieldContext_Query_searchKnowledge(ctx context.Conte
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_searchKnowledge_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_kgDashboardEnabled(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_kgDashboardEnabled(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().KgDashboardEnabled(ctx)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_kgDashboardEnabled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Query", field, true, true, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _Query_flowAttackGraph(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_flowAttackGraph(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().FlowAttackGraph(ctx, fc.Args["flowId"].(int64), fc.Args["view"].(model.AttackGraphView))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.AttackGraph) graphql.Marshaler {
+			return ec.marshalNAttackGraph2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐAttackGraph(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_flowAttackGraph(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_AttackGraph(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_flowAttackGraph_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_flowGraphNodeProperties(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_flowGraphNodeProperties(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().FlowGraphNodeProperties(ctx, fc.Args["flowId"].(int64), fc.Args["uuid"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*model.GraphitiProperty) graphql.Marshaler {
+			return ec.marshalNGraphitiProperty2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐGraphitiPropertyᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_flowGraphNodeProperties(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_GraphitiProperty(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_flowGraphNodeProperties_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_flowGraphitiTagStats(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_flowGraphitiTagStats(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().FlowGraphitiTagStats(ctx, fc.Args["flowId"].(int64))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*model.GraphitiTagStat) graphql.Marshaler {
+			return ec.marshalNGraphitiTagStat2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐGraphitiTagStatᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_flowGraphitiTagStats(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_GraphitiTagStat(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_flowGraphitiTagStats_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_flowAttackSurface(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_flowAttackSurface(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().FlowAttackSurface(ctx, fc.Args["flowId"].(int64))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*model.AttackSurfaceItem) graphql.Marshaler {
+			return ec.marshalNAttackSurfaceItem2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐAttackSurfaceItemᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_flowAttackSurface(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_AttackSurfaceItem(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_flowAttackSurface_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_flowCredentialsStatus(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_flowCredentialsStatus(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().FlowCredentialsStatus(ctx, fc.Args["flowId"].(int64))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*model.CredentialStatusRow) graphql.Marshaler {
+			return ec.marshalNCredentialStatusRow2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐCredentialStatusRowᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_flowCredentialsStatus(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_CredentialStatusRow(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_flowCredentialsStatus_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_flowValidAccesses(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_flowValidAccesses(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().FlowValidAccesses(ctx, fc.Args["flowId"].(int64))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*model.ValidAccessRow) graphql.Marshaler {
+			return ec.marshalNValidAccessRow2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐValidAccessRowᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_flowValidAccesses(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ValidAccessRow(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_flowValidAccesses_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_flowInfrastructureMap(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_flowInfrastructureMap(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().FlowInfrastructureMap(ctx, fc.Args["flowId"].(int64))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*model.InfraMapRow) graphql.Marshaler {
+			return ec.marshalNInfraMapRow2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐInfraMapRowᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_flowInfrastructureMap(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_InfraMapRow(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_flowInfrastructureMap_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_flowOpenPorts(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_flowOpenPorts(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().FlowOpenPorts(ctx, fc.Args["flowId"].(int64))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*model.OpenPortRow) graphql.Marshaler {
+			return ec.marshalNOpenPortRow2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐOpenPortRowᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_flowOpenPorts(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_OpenPortRow(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_flowOpenPorts_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_flowVulnerabilityBreakdown(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_flowVulnerabilityBreakdown(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().FlowVulnerabilityBreakdown(ctx, fc.Args["flowId"].(int64))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*model.VulnBreakdownRow) graphql.Marshaler {
+			return ec.marshalNVulnBreakdownRow2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐVulnBreakdownRowᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_flowVulnerabilityBreakdown(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_VulnBreakdownRow(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_flowVulnerabilityBreakdown_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_flowDetectedCVEs(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_flowDetectedCVEs(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().FlowDetectedCVEs(ctx, fc.Args["flowId"].(int64))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*model.DetectedCVERow) graphql.Marshaler {
+			return ec.marshalNDetectedCVERow2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐDetectedCVERowᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_flowDetectedCVEs(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_DetectedCVERow(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_flowDetectedCVEs_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_flowGraphitiToolUsage(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_flowGraphitiToolUsage(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().FlowGraphitiToolUsage(ctx, fc.Args["flowId"].(int64))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*model.GraphitiToolUsageRow) graphql.Marshaler {
+			return ec.marshalNGraphitiToolUsageRow2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐGraphitiToolUsageRowᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_flowGraphitiToolUsage(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_GraphitiToolUsageRow(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_flowGraphitiToolUsage_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_flowArtifacts(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_flowArtifacts(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().FlowArtifacts(ctx, fc.Args["flowId"].(int64))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*model.ArtifactRow) graphql.Marshaler {
+			return ec.marshalNArtifactRow2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐArtifactRowᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_flowArtifacts(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ArtifactRow(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_flowArtifacts_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -22247,6 +24720,121 @@ func (ec *executionContext) fieldContext_UserResource_updatedAt(_ context.Contex
 	return graphql.NewScalarFieldContext("UserResource", field, false, false, errors.New("field of type Time does not have child fields"))
 }
 
+func (ec *executionContext) _ValidAccessRow_access(ctx context.Context, field graphql.CollectedField, obj *model.ValidAccessRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ValidAccessRow_access(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Access, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ValidAccessRow_access(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ValidAccessRow", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _ValidAccessRow_account(ctx context.Context, field graphql.CollectedField, obj *model.ValidAccessRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ValidAccessRow_account(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Account, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ValidAccessRow_account(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ValidAccessRow", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _ValidAccessRow_host(ctx context.Context, field graphql.CollectedField, obj *model.ValidAccessRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ValidAccessRow_host(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Host, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ValidAccessRow_host(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ValidAccessRow", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _ValidAccessRow_service(ctx context.Context, field graphql.CollectedField, obj *model.ValidAccessRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ValidAccessRow_service(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Service, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ValidAccessRow_service(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ValidAccessRow", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _ValidAccessRow_summary(ctx context.Context, field graphql.CollectedField, obj *model.ValidAccessRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ValidAccessRow_summary(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Summary, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ValidAccessRow_summary(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ValidAccessRow", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
 func (ec *executionContext) _VectorStoreLog_id(ctx context.Context, field graphql.CollectedField, obj *model.VectorStoreLog) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -22659,6 +25247,75 @@ func (ec *executionContext) _VersionInfo_failedAt(ctx context.Context, field gra
 }
 func (ec *executionContext) fieldContext_VersionInfo_failedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("VersionInfo", field, false, false, errors.New("field of type Time does not have child fields"))
+}
+
+func (ec *executionContext) _VulnBreakdownRow_category(ctx context.Context, field graphql.CollectedField, obj *model.VulnBreakdownRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_VulnBreakdownRow_category(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Category, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v model.VulnCategory) graphql.Marshaler {
+			return ec.marshalNVulnCategory2pentagiᚋpkgᚋgraphᚋmodelᚐVulnCategory(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_VulnBreakdownRow_category(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("VulnBreakdownRow", field, false, false, errors.New("field of type VulnCategory does not have child fields"))
+}
+
+func (ec *executionContext) _VulnBreakdownRow_count(ctx context.Context, field graphql.CollectedField, obj *model.VulnBreakdownRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_VulnBreakdownRow_count(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Count, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_VulnBreakdownRow_count(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("VulnBreakdownRow", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _VulnBreakdownRow_examples(ctx context.Context, field graphql.CollectedField, obj *model.VulnBreakdownRow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_VulnBreakdownRow_examples(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Examples, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_VulnBreakdownRow_examples(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("VulnBreakdownRow", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
 func (ec *executionContext) ___Directive_name(ctx context.Context, field graphql.CollectedField, obj *introspection.Directive) (ret graphql.Marshaler) {
@@ -25171,6 +27828,55 @@ func (ec *executionContext) _AgentsPrompts(ctx context.Context, sel ast.Selectio
 	return out
 }
 
+var artifactRowImplementors = []string{"ArtifactRow"}
+
+func (ec *executionContext) _ArtifactRow(ctx context.Context, sel ast.SelectionSet, obj *model.ArtifactRow) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, artifactRowImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ArtifactRow")
+		case "artifact":
+			out.Values[i] = ec._ArtifactRow_artifact(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "producedBy":
+			out.Values[i] = ec._ArtifactRow_producedBy(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "summary":
+			out.Values[i] = ec._ArtifactRow_summary(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var assistantImplementors = []string{"Assistant"}
 
 func (ec *executionContext) _Assistant(ctx context.Context, sel ast.SelectionSet, obj *model.Assistant) graphql.Marshaler {
@@ -25303,6 +28009,291 @@ func (ec *executionContext) _AssistantLog(ctx context.Context, sel ast.Selection
 			}
 		case "createdAt":
 			out.Values[i] = ec._AssistantLog_createdAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var attackGraphImplementors = []string{"AttackGraph"}
+
+func (ec *executionContext) _AttackGraph(ctx context.Context, sel ast.SelectionSet, obj *model.AttackGraph) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, attackGraphImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("AttackGraph")
+		case "nodes":
+			out.Values[i] = ec._AttackGraph_nodes(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "edges":
+			out.Values[i] = ec._AttackGraph_edges(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "totalNodes":
+			out.Values[i] = ec._AttackGraph_totalNodes(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "totalEdges":
+			out.Values[i] = ec._AttackGraph_totalEdges(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "truncated":
+			out.Values[i] = ec._AttackGraph_truncated(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var attackGraphEdgeImplementors = []string{"AttackGraphEdge"}
+
+func (ec *executionContext) _AttackGraphEdge(ctx context.Context, sel ast.SelectionSet, obj *model.AttackGraphEdge) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, attackGraphEdgeImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("AttackGraphEdge")
+		case "uuid":
+			out.Values[i] = ec._AttackGraphEdge_uuid(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "type":
+			out.Values[i] = ec._AttackGraphEdge_type(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "fact":
+			out.Values[i] = ec._AttackGraphEdge_fact(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "sourceUUID":
+			out.Values[i] = ec._AttackGraphEdge_sourceUUID(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "targetUUID":
+			out.Values[i] = ec._AttackGraphEdge_targetUUID(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "createdAt":
+			out.Values[i] = ec._AttackGraphEdge_createdAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var attackGraphNodeImplementors = []string{"AttackGraphNode"}
+
+func (ec *executionContext) _AttackGraphNode(ctx context.Context, sel ast.SelectionSet, obj *model.AttackGraphNode) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, attackGraphNodeImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("AttackGraphNode")
+		case "uuid":
+			out.Values[i] = ec._AttackGraphNode_uuid(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "labels":
+			out.Values[i] = ec._AttackGraphNode_labels(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._AttackGraphNode_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "summary":
+			out.Values[i] = ec._AttackGraphNode_summary(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "createdAt":
+			out.Values[i] = ec._AttackGraphNode_createdAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var attackSurfaceItemImplementors = []string{"AttackSurfaceItem"}
+
+func (ec *executionContext) _AttackSurfaceItem(ctx context.Context, sel ast.SelectionSet, obj *model.AttackSurfaceItem) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, attackSurfaceItemImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("AttackSurfaceItem")
+		case "type":
+			out.Values[i] = ec._AttackSurfaceItem_type(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._AttackSurfaceItem_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "summary":
+			out.Values[i] = ec._AttackSurfaceItem_summary(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "createdAt":
+			out.Values[i] = ec._AttackSurfaceItem_createdAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var credentialStatusRowImplementors = []string{"CredentialStatusRow"}
+
+func (ec *executionContext) _CredentialStatusRow(ctx context.Context, sel ast.SelectionSet, obj *model.CredentialStatusRow) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, credentialStatusRowImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("CredentialStatusRow")
+		case "status":
+			out.Values[i] = ec._CredentialStatusRow_status(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "count":
+			out.Values[i] = ec._CredentialStatusRow_count(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "examples":
+			out.Values[i] = ec._CredentialStatusRow_examples(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -25628,6 +28619,55 @@ func (ec *executionContext) _DefaultProvidersConfig(ctx context.Context, sel ast
 		case "xai":
 			out.Values[i] = ec._DefaultProvidersConfig_xai(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var detectedCVERowImplementors = []string{"DetectedCVERow"}
+
+func (ec *executionContext) _DetectedCVERow(ctx context.Context, sel ast.SelectionSet, obj *model.DetectedCVERow) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, detectedCVERowImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("DetectedCVERow")
+		case "cve":
+			out.Values[i] = ec._DetectedCVERow_cve(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "foundOn":
+			out.Values[i] = ec._DetectedCVERow_foundOn(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "source":
+			out.Values[i] = ec._DetectedCVERow_source(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
 		default:
@@ -26092,6 +29132,11 @@ func (ec *executionContext) _FunctionToolcallsStats(ctx context.Context, sel ast
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "isSubAgent":
+			out.Values[i] = ec._FunctionToolcallsStats_isSubAgent(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "totalCount":
 			out.Values[i] = ec._FunctionToolcallsStats_totalCount(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -26104,6 +29149,187 @@ func (ec *executionContext) _FunctionToolcallsStats(ctx context.Context, sel ast
 			}
 		case "avgDurationSeconds":
 			out.Values[i] = ec._FunctionToolcallsStats_avgDurationSeconds(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var graphitiPropertyImplementors = []string{"GraphitiProperty"}
+
+func (ec *executionContext) _GraphitiProperty(ctx context.Context, sel ast.SelectionSet, obj *model.GraphitiProperty) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, graphitiPropertyImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("GraphitiProperty")
+		case "key":
+			out.Values[i] = ec._GraphitiProperty_key(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "value":
+			out.Values[i] = ec._GraphitiProperty_value(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var graphitiTagStatImplementors = []string{"GraphitiTagStat"}
+
+func (ec *executionContext) _GraphitiTagStat(ctx context.Context, sel ast.SelectionSet, obj *model.GraphitiTagStat) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, graphitiTagStatImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("GraphitiTagStat")
+		case "tag":
+			out.Values[i] = ec._GraphitiTagStat_tag(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "count":
+			out.Values[i] = ec._GraphitiTagStat_count(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var graphitiToolUsageRowImplementors = []string{"GraphitiToolUsageRow"}
+
+func (ec *executionContext) _GraphitiToolUsageRow(ctx context.Context, sel ast.SelectionSet, obj *model.GraphitiToolUsageRow) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, graphitiToolUsageRowImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("GraphitiToolUsageRow")
+		case "tool":
+			out.Values[i] = ec._GraphitiToolUsageRow_tool(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "executions":
+			out.Values[i] = ec._GraphitiToolUsageRow_executions(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var infraMapRowImplementors = []string{"InfraMapRow"}
+
+func (ec *executionContext) _InfraMapRow(ctx context.Context, sel ast.SelectionSet, obj *model.InfraMapRow) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, infraMapRowImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("InfraMapRow")
+		case "host":
+			out.Values[i] = ec._InfraMapRow_host(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "port":
+			out.Values[i] = ec._InfraMapRow_port(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "service":
+			out.Values[i] = ec._InfraMapRow_service(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -26907,6 +30133,55 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_anonymizeText(ctx, field)
 			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var openPortRowImplementors = []string{"OpenPortRow"}
+
+func (ec *executionContext) _OpenPortRow(ctx context.Context, sel ast.SelectionSet, obj *model.OpenPortRow) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, openPortRowImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("OpenPortRow")
+		case "port":
+			out.Values[i] = ec._OpenPortRow_port(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "service":
+			out.Values[i] = ec._OpenPortRow_service(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "host":
+			out.Values[i] = ec._OpenPortRow_host(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -28526,6 +31801,292 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "kgDashboardEnabled":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_kgDashboardEnabled(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "flowAttackGraph":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_flowAttackGraph(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "flowGraphNodeProperties":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_flowGraphNodeProperties(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "flowGraphitiTagStats":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_flowGraphitiTagStats(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "flowAttackSurface":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_flowAttackSurface(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "flowCredentialsStatus":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_flowCredentialsStatus(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "flowValidAccesses":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_flowValidAccesses(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "flowInfrastructureMap":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_flowInfrastructureMap(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "flowOpenPorts":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_flowOpenPorts(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "flowVulnerabilityBreakdown":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_flowVulnerabilityBreakdown(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "flowDetectedCVEs":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_flowDetectedCVEs(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "flowGraphitiToolUsage":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_flowGraphitiToolUsage(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "flowArtifacts":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_flowArtifacts(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "__type":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Query___type(ctx, field)
@@ -29869,6 +33430,65 @@ func (ec *executionContext) _UserResource(ctx context.Context, sel ast.Selection
 	return out
 }
 
+var validAccessRowImplementors = []string{"ValidAccessRow"}
+
+func (ec *executionContext) _ValidAccessRow(ctx context.Context, sel ast.SelectionSet, obj *model.ValidAccessRow) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, validAccessRowImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ValidAccessRow")
+		case "access":
+			out.Values[i] = ec._ValidAccessRow_access(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "account":
+			out.Values[i] = ec._ValidAccessRow_account(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "host":
+			out.Values[i] = ec._ValidAccessRow_host(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "service":
+			out.Values[i] = ec._ValidAccessRow_service(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "summary":
+			out.Values[i] = ec._ValidAccessRow_summary(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var vectorStoreLogImplementors = []string{"VectorStoreLog"}
 
 func (ec *executionContext) _VectorStoreLog(ctx context.Context, sel ast.SelectionSet, obj *model.VectorStoreLog) graphql.Marshaler {
@@ -30002,6 +33622,55 @@ func (ec *executionContext) _VersionInfo(ctx context.Context, sel ast.SelectionS
 		case "failedAt":
 			out.Values[i] = ec._VersionInfo_failedAt(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var vulnBreakdownRowImplementors = []string{"VulnBreakdownRow"}
+
+func (ec *executionContext) _VulnBreakdownRow(ctx context.Context, sel ast.SelectionSet, obj *model.VulnBreakdownRow) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, vulnBreakdownRowImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("VulnBreakdownRow")
+		case "category":
+			out.Values[i] = ec._VulnBreakdownRow_category(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "count":
+			out.Values[i] = ec._VulnBreakdownRow_count(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "examples":
+			out.Values[i] = ec._VulnBreakdownRow_examples(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
 		default:
@@ -30639,6 +34308,32 @@ func (ec *executionContext) marshalNAgentsPrompts2ᚖpentagiᚋpkgᚋgraphᚋmod
 	return ec._AgentsPrompts(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNArtifactRow2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐArtifactRowᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.ArtifactRow) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNArtifactRow2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐArtifactRow(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNArtifactRow2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐArtifactRow(ctx context.Context, sel ast.SelectionSet, v *model.ArtifactRow) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ArtifactRow(ctx, sel, v)
+}
+
 func (ec *executionContext) marshalNAssistant2pentagiᚋpkgᚋgraphᚋmodelᚐAssistant(ctx context.Context, sel ast.SelectionSet, v model.Assistant) graphql.Marshaler {
 	return ec._Assistant(ctx, sel, &v)
 }
@@ -30665,6 +34360,108 @@ func (ec *executionContext) marshalNAssistantLog2ᚖpentagiᚋpkgᚋgraphᚋmode
 		return graphql.Null
 	}
 	return ec._AssistantLog(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNAttackGraph2pentagiᚋpkgᚋgraphᚋmodelᚐAttackGraph(ctx context.Context, sel ast.SelectionSet, v model.AttackGraph) graphql.Marshaler {
+	return ec._AttackGraph(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNAttackGraph2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐAttackGraph(ctx context.Context, sel ast.SelectionSet, v *model.AttackGraph) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._AttackGraph(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNAttackGraphEdge2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐAttackGraphEdgeᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.AttackGraphEdge) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNAttackGraphEdge2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐAttackGraphEdge(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNAttackGraphEdge2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐAttackGraphEdge(ctx context.Context, sel ast.SelectionSet, v *model.AttackGraphEdge) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._AttackGraphEdge(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNAttackGraphNode2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐAttackGraphNodeᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.AttackGraphNode) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNAttackGraphNode2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐAttackGraphNode(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNAttackGraphNode2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐAttackGraphNode(ctx context.Context, sel ast.SelectionSet, v *model.AttackGraphNode) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._AttackGraphNode(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNAttackGraphView2pentagiᚋpkgᚋgraphᚋmodelᚐAttackGraphView(ctx context.Context, v any) (model.AttackGraphView, error) {
+	var res model.AttackGraphView
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNAttackGraphView2pentagiᚋpkgᚋgraphᚋmodelᚐAttackGraphView(ctx context.Context, sel ast.SelectionSet, v model.AttackGraphView) graphql.Marshaler {
+	return v
+}
+
+func (ec *executionContext) marshalNAttackSurfaceItem2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐAttackSurfaceItemᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.AttackSurfaceItem) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNAttackSurfaceItem2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐAttackSurfaceItem(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNAttackSurfaceItem2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐAttackSurfaceItem(ctx context.Context, sel ast.SelectionSet, v *model.AttackSurfaceItem) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._AttackSurfaceItem(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalNBoolean2bool(ctx context.Context, v any) (bool, error) {
@@ -30696,6 +34493,42 @@ func (ec *executionContext) unmarshalNCreateFlowTemplateInput2pentagiᚋpkgᚋgr
 func (ec *executionContext) unmarshalNCreateKnowledgeDocumentInput2pentagiᚋpkgᚋgraphᚋmodelᚐCreateKnowledgeDocumentInput(ctx context.Context, v any) (model.CreateKnowledgeDocumentInput, error) {
 	res, err := ec.unmarshalInputCreateKnowledgeDocumentInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) unmarshalNCredentialStatus2pentagiᚋpkgᚋgraphᚋmodelᚐCredentialStatus(ctx context.Context, v any) (model.CredentialStatus, error) {
+	var res model.CredentialStatus
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNCredentialStatus2pentagiᚋpkgᚋgraphᚋmodelᚐCredentialStatus(ctx context.Context, sel ast.SelectionSet, v model.CredentialStatus) graphql.Marshaler {
+	return v
+}
+
+func (ec *executionContext) marshalNCredentialStatusRow2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐCredentialStatusRowᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.CredentialStatusRow) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNCredentialStatusRow2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐCredentialStatusRow(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNCredentialStatusRow2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐCredentialStatusRow(ctx context.Context, sel ast.SelectionSet, v *model.CredentialStatusRow) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._CredentialStatusRow(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNDailyFlowsStats2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐDailyFlowsStatsᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.DailyFlowsStats) graphql.Marshaler {
@@ -30804,6 +34637,32 @@ func (ec *executionContext) marshalNDefaultProvidersConfig2ᚖpentagiᚋpkgᚋgr
 		return graphql.Null
 	}
 	return ec._DefaultProvidersConfig(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNDetectedCVERow2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐDetectedCVERowᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.DetectedCVERow) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNDetectedCVERow2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐDetectedCVERow(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNDetectedCVERow2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐDetectedCVERow(ctx context.Context, sel ast.SelectionSet, v *model.DetectedCVERow) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._DetectedCVERow(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalNFloat2float64(ctx context.Context, v any) (float64, error) {
@@ -30990,6 +34849,84 @@ func (ec *executionContext) marshalNFunctionToolcallsStats2ᚖpentagiᚋpkgᚋgr
 	return ec._FunctionToolcallsStats(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNGraphitiProperty2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐGraphitiPropertyᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.GraphitiProperty) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNGraphitiProperty2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐGraphitiProperty(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNGraphitiProperty2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐGraphitiProperty(ctx context.Context, sel ast.SelectionSet, v *model.GraphitiProperty) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._GraphitiProperty(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNGraphitiTagStat2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐGraphitiTagStatᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.GraphitiTagStat) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNGraphitiTagStat2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐGraphitiTagStat(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNGraphitiTagStat2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐGraphitiTagStat(ctx context.Context, sel ast.SelectionSet, v *model.GraphitiTagStat) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._GraphitiTagStat(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNGraphitiToolUsageRow2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐGraphitiToolUsageRowᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.GraphitiToolUsageRow) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNGraphitiToolUsageRow2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐGraphitiToolUsageRow(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNGraphitiToolUsageRow2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐGraphitiToolUsageRow(ctx context.Context, sel ast.SelectionSet, v *model.GraphitiToolUsageRow) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._GraphitiToolUsageRow(ctx, sel, v)
+}
+
 func (ec *executionContext) unmarshalNID2int64(ctx context.Context, v any) (int64, error) {
 	res, err := graphql.UnmarshalInt64(v)
 	return res, graphql.ErrorOnPath(ctx, err)
@@ -31034,6 +34971,32 @@ func (ec *executionContext) marshalNID2ᚕint64ᚄ(ctx context.Context, sel ast.
 	}
 
 	return ret
+}
+
+func (ec *executionContext) marshalNInfraMapRow2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐInfraMapRowᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.InfraMapRow) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNInfraMapRow2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐInfraMapRow(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNInfraMapRow2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐInfraMapRow(ctx context.Context, sel ast.SelectionSet, v *model.InfraMapRow) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._InfraMapRow(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalNInt2int(ctx context.Context, v any) (int, error) {
@@ -31238,6 +35201,32 @@ func (ec *executionContext) marshalNModelUsageStats2ᚖpentagiᚋpkgᚋgraphᚋm
 		return graphql.Null
 	}
 	return ec._ModelUsageStats(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNOpenPortRow2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐOpenPortRowᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.OpenPortRow) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNOpenPortRow2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐOpenPortRow(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNOpenPortRow2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐOpenPortRow(ctx context.Context, sel ast.SelectionSet, v *model.OpenPortRow) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._OpenPortRow(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalNPromptType2pentagiᚋpkgᚋgraphᚋmodelᚐPromptType(ctx context.Context, v any) (model.PromptType, error) {
@@ -31857,6 +35846,32 @@ func (ec *executionContext) marshalNUserResource2ᚖpentagiᚋpkgᚋgraphᚋmode
 	return ec._UserResource(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNValidAccessRow2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐValidAccessRowᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.ValidAccessRow) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNValidAccessRow2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐValidAccessRow(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNValidAccessRow2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐValidAccessRow(ctx context.Context, sel ast.SelectionSet, v *model.ValidAccessRow) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ValidAccessRow(ctx, sel, v)
+}
+
 func (ec *executionContext) unmarshalNVectorStoreAction2pentagiᚋpkgᚋgraphᚋmodelᚐVectorStoreAction(ctx context.Context, v any) (model.VectorStoreAction, error) {
 	var res model.VectorStoreAction
 	err := res.UnmarshalGQL(v)
@@ -31893,6 +35908,42 @@ func (ec *executionContext) marshalNVersionInfo2ᚖpentagiᚋpkgᚋgraphᚋmodel
 		return graphql.Null
 	}
 	return ec._VersionInfo(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNVulnBreakdownRow2ᚕᚖpentagiᚋpkgᚋgraphᚋmodelᚐVulnBreakdownRowᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.VulnBreakdownRow) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNVulnBreakdownRow2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐVulnBreakdownRow(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNVulnBreakdownRow2ᚖpentagiᚋpkgᚋgraphᚋmodelᚐVulnBreakdownRow(ctx context.Context, sel ast.SelectionSet, v *model.VulnBreakdownRow) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._VulnBreakdownRow(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNVulnCategory2pentagiᚋpkgᚋgraphᚋmodelᚐVulnCategory(ctx context.Context, v any) (model.VulnCategory, error) {
+	var res model.VulnCategory
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNVulnCategory2pentagiᚋpkgᚋgraphᚋmodelᚐVulnCategory(ctx context.Context, sel ast.SelectionSet, v model.VulnCategory) graphql.Marshaler {
+	return v
 }
 
 func (ec *executionContext) marshalN__Directive2githubᚗcomᚋ99designsᚋgqlgenᚋgraphqlᚋintrospectionᚐDirective(ctx context.Context, sel ast.SelectionSet, v introspection.Directive) graphql.Marshaler {
