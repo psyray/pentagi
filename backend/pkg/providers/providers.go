@@ -164,6 +164,9 @@ type providerController struct {
 	// that reads the same as "this provider type does not exist at all".
 	defaultConfigErrors map[provider.ProviderType]error
 
+	limitersMx sync.Mutex
+	limiters   map[provider.ProviderName]*provider.AdaptiveLimiter
+
 	provider.Providers
 }
 
@@ -336,27 +339,43 @@ func (pc *providerController) NewFlowProvider(
 	}
 
 	fp := &flowProvider{
-		db:              pc.db,
-		mx:              &sync.RWMutex{},
-		cfg:             pc.cfg,
-		embedder:        pc.embedder,
-		graphitiClient:  pc.graphitiClient,
-		flowID:          flowID,
-		callCounter:     newAtomicInt64(pc.startCallNumber.Add(deltaCallCounter)),
-		image:           image,
-		title:           title,
-		language:        language,
-		askUser:         askUser,
-		planning:        pc.cfg.AgentPlanningStepEnabled,
-		tcIDTemplate:    toolCallIDTemplateOrDefault(tcIDTemplate),
-		prompter:        prompter,
-		executor:        executor,
-		summarizer:      pc.summarizerAgent,
-		summarizerCache: newSummarizerCache(),
-		Provider:        prv,
-		maxGACallsLimit: pc.cfg.MaxGeneralAgentToolCalls,
-		maxLACallsLimit: pc.cfg.MaxLimitedAgentToolCalls,
-		clm:             newCLMVerifier(pc.cfg),
+		db:                       pc.db,
+		harnessEvents:            pc.db,
+		mx:                       &sync.RWMutex{},
+		cfg:                      pc.cfg,
+		embedder:                 pc.embedder,
+		graphitiClient:           pc.graphitiClient,
+		userID:                   userID,
+		flowID:                   flowID,
+		flowInput:                input,
+		callCounter:              newAtomicInt64(pc.startCallNumber.Add(deltaCallCounter)),
+		image:                    image,
+		title:                    title,
+		language:                 language,
+		askUser:                  askUser,
+		planning:                 pc.cfg.AgentPlanningStepEnabled,
+		tcIDTemplate:             toolCallIDTemplateOrDefault(tcIDTemplate),
+		prompter:                 prompter,
+		executor:                 executor,
+		summarizer:               pc.summarizerAgent,
+		summarizerCache:          newSummarizerCache(),
+		Provider:                 prv,
+		maxGACallsLimit:          pc.cfg.MaxGeneralAgentToolCalls,
+		maxLACallsLimit:          pc.cfg.MaxLimitedAgentToolCalls,
+		subtaskBudgetEnabled:     pc.cfg.SubtaskBudgetEnabled,
+		subtaskBudgetFactor:      pc.cfg.SubtaskBudgetFactor,
+		subtaskBudgetTypes:       pc.cfg.SubtaskBudgetTypes,
+		clm:                      newCLMVerifier(pc.cfg),
+		closureEnabled:           pc.cfg.ClosureEnforcementEnabled,
+		closeVerifyMinIdle:       pc.cfg.CloseVerifyMinIdleCalls,
+		closeVerifyCritic:        pc.cfg.CloseVerifyCritic,
+		adviserCloseLimit:        pc.cfg.AdviserCloseVerdictsBeforeStop,
+		progressWatchdogEnabled:  pc.cfg.ProgressWatchdogEnabled,
+		progressStallCalls:       pc.cfg.ProgressStallCalls,
+		progressLocalRepeatLimit: pc.cfg.ProgressLocalRepeatLimit,
+		progressBudgetFactor:     pc.cfg.ProgressBudgetFactor,
+		progressAdviserEnabled:   pc.cfg.ProgressAdviserEnabled,
+		adviserAbortLimit:        pc.cfg.AdviserAbortVerdictsBeforeStop,
 		buildMonitor: func() *executionMonitor {
 			return &executionMonitor{
 				enabled:        pc.cfg.ExecutionMonitorEnabled,
@@ -387,27 +406,42 @@ func (pc *providerController) LoadFlowProvider(
 	}
 
 	fp := &flowProvider{
-		db:              pc.db,
-		mx:              &sync.RWMutex{},
-		cfg:             pc.cfg,
-		embedder:        pc.embedder,
-		graphitiClient:  pc.graphitiClient,
-		flowID:          flowID,
-		callCounter:     newAtomicInt64(pc.startCallNumber.Add(deltaCallCounter)),
-		image:           image,
-		title:           title,
-		language:        language,
-		askUser:         askUser,
-		planning:        pc.cfg.AgentPlanningStepEnabled,
-		tcIDTemplate:    toolCallIDTemplateOrDefault(tcIDTemplate),
-		prompter:        prompter,
-		executor:        executor,
-		summarizer:      pc.summarizerAgent,
-		summarizerCache: newSummarizerCache(),
-		Provider:        prv,
-		maxGACallsLimit: pc.cfg.MaxGeneralAgentToolCalls,
-		maxLACallsLimit: pc.cfg.MaxLimitedAgentToolCalls,
-		clm:             newCLMVerifier(pc.cfg),
+		db:                       pc.db,
+		harnessEvents:            pc.db,
+		mx:                       &sync.RWMutex{},
+		cfg:                      pc.cfg,
+		embedder:                 pc.embedder,
+		graphitiClient:           pc.graphitiClient,
+		userID:                   userID,
+		flowID:                   flowID,
+		callCounter:              newAtomicInt64(pc.startCallNumber.Add(deltaCallCounter)),
+		image:                    image,
+		title:                    title,
+		language:                 language,
+		askUser:                  askUser,
+		planning:                 pc.cfg.AgentPlanningStepEnabled,
+		tcIDTemplate:             toolCallIDTemplateOrDefault(tcIDTemplate),
+		prompter:                 prompter,
+		executor:                 executor,
+		summarizer:               pc.summarizerAgent,
+		summarizerCache:          newSummarizerCache(),
+		Provider:                 prv,
+		maxGACallsLimit:          pc.cfg.MaxGeneralAgentToolCalls,
+		maxLACallsLimit:          pc.cfg.MaxLimitedAgentToolCalls,
+		subtaskBudgetEnabled:     pc.cfg.SubtaskBudgetEnabled,
+		subtaskBudgetFactor:      pc.cfg.SubtaskBudgetFactor,
+		subtaskBudgetTypes:       pc.cfg.SubtaskBudgetTypes,
+		clm:                      newCLMVerifier(pc.cfg),
+		closureEnabled:           pc.cfg.ClosureEnforcementEnabled,
+		closeVerifyMinIdle:       pc.cfg.CloseVerifyMinIdleCalls,
+		closeVerifyCritic:        pc.cfg.CloseVerifyCritic,
+		adviserCloseLimit:        pc.cfg.AdviserCloseVerdictsBeforeStop,
+		progressWatchdogEnabled:  pc.cfg.ProgressWatchdogEnabled,
+		progressStallCalls:       pc.cfg.ProgressStallCalls,
+		progressLocalRepeatLimit: pc.cfg.ProgressLocalRepeatLimit,
+		progressBudgetFactor:     pc.cfg.ProgressBudgetFactor,
+		progressAdviserEnabled:   pc.cfg.ProgressAdviserEnabled,
+		adviserAbortLimit:        pc.cfg.AdviserAbortVerdictsBeforeStop,
 		buildMonitor: func() *executionMonitor {
 			return &executionMonitor{
 				enabled:        pc.cfg.ExecutionMonitorEnabled,
@@ -464,25 +498,39 @@ func (pc *providerController) NewAssistantProvider(
 		id:         assistantID,
 		summarizer: pc.summarizerAssistant,
 		fp: flowProvider{
-			db:              pc.db,
-			mx:              &sync.RWMutex{},
-			cfg:             pc.cfg,
-			embedder:        pc.embedder,
-			graphitiClient:  pc.graphitiClient,
-			flowID:          flowID,
-			callCounter:     newAtomicInt64(pc.startCallNumber.Add(deltaCallCounter)),
-			image:           image,
-			title:           title,
-			language:        language,
-			tcIDTemplate:    toolCallIDTemplateOrDefault(tcIDTemplate),
-			prompter:        prompter,
-			executor:        executor,
-			streamCb:        streamCb,
-			summarizer:      pc.summarizerAgent,
-			summarizerCache: newSummarizerCache(),
-			Provider:        prv,
-			maxGACallsLimit: pc.cfg.MaxGeneralAgentToolCalls,
-			maxLACallsLimit: pc.cfg.MaxLimitedAgentToolCalls,
+			db:                       pc.db,
+			harnessEvents:            pc.db,
+			mx:                       &sync.RWMutex{},
+			cfg:                      pc.cfg,
+			embedder:                 pc.embedder,
+			graphitiClient:           pc.graphitiClient,
+			flowID:                   flowID,
+			callCounter:              newAtomicInt64(pc.startCallNumber.Add(deltaCallCounter)),
+			image:                    image,
+			title:                    title,
+			language:                 language,
+			tcIDTemplate:             toolCallIDTemplateOrDefault(tcIDTemplate),
+			prompter:                 prompter,
+			executor:                 executor,
+			streamCb:                 streamCb,
+			summarizer:               pc.summarizerAgent,
+			summarizerCache:          newSummarizerCache(),
+			Provider:                 prv,
+			maxGACallsLimit:          pc.cfg.MaxGeneralAgentToolCalls,
+			maxLACallsLimit:          pc.cfg.MaxLimitedAgentToolCalls,
+			subtaskBudgetEnabled:     pc.cfg.SubtaskBudgetEnabled,
+			subtaskBudgetFactor:      pc.cfg.SubtaskBudgetFactor,
+			subtaskBudgetTypes:       pc.cfg.SubtaskBudgetTypes,
+			closureEnabled:           pc.cfg.ClosureEnforcementEnabled,
+			closeVerifyMinIdle:       pc.cfg.CloseVerifyMinIdleCalls,
+			closeVerifyCritic:        pc.cfg.CloseVerifyCritic,
+			adviserCloseLimit:        pc.cfg.AdviserCloseVerdictsBeforeStop,
+			progressWatchdogEnabled:  pc.cfg.ProgressWatchdogEnabled,
+			progressStallCalls:       pc.cfg.ProgressStallCalls,
+			progressLocalRepeatLimit: pc.cfg.ProgressLocalRepeatLimit,
+			progressBudgetFactor:     pc.cfg.ProgressBudgetFactor,
+			progressAdviserEnabled:   pc.cfg.ProgressAdviserEnabled,
+			adviserAbortLimit:        pc.cfg.AdviserAbortVerdictsBeforeStop,
 			buildMonitor: func() *executionMonitor {
 				return &executionMonitor{
 					enabled:        pc.cfg.ExecutionMonitorEnabled,
@@ -517,25 +565,39 @@ func (pc *providerController) LoadAssistantProvider(
 		id:         assistantID,
 		summarizer: pc.summarizerAssistant,
 		fp: flowProvider{
-			db:              pc.db,
-			mx:              &sync.RWMutex{},
-			cfg:             pc.cfg,
-			embedder:        pc.embedder,
-			graphitiClient:  pc.graphitiClient,
-			flowID:          flowID,
-			callCounter:     newAtomicInt64(pc.startCallNumber.Add(deltaCallCounter)),
-			image:           image,
-			title:           title,
-			language:        language,
-			tcIDTemplate:    toolCallIDTemplateOrDefault(tcIDTemplate),
-			prompter:        prompter,
-			executor:        executor,
-			streamCb:        streamCb,
-			summarizer:      pc.summarizerAgent,
-			summarizerCache: newSummarizerCache(),
-			Provider:        prv,
-			maxGACallsLimit: pc.cfg.MaxGeneralAgentToolCalls,
-			maxLACallsLimit: pc.cfg.MaxLimitedAgentToolCalls,
+			db:                       pc.db,
+			harnessEvents:            pc.db,
+			mx:                       &sync.RWMutex{},
+			cfg:                      pc.cfg,
+			embedder:                 pc.embedder,
+			graphitiClient:           pc.graphitiClient,
+			flowID:                   flowID,
+			callCounter:              newAtomicInt64(pc.startCallNumber.Add(deltaCallCounter)),
+			image:                    image,
+			title:                    title,
+			language:                 language,
+			tcIDTemplate:             toolCallIDTemplateOrDefault(tcIDTemplate),
+			prompter:                 prompter,
+			executor:                 executor,
+			streamCb:                 streamCb,
+			summarizer:               pc.summarizerAgent,
+			summarizerCache:          newSummarizerCache(),
+			Provider:                 prv,
+			maxGACallsLimit:          pc.cfg.MaxGeneralAgentToolCalls,
+			maxLACallsLimit:          pc.cfg.MaxLimitedAgentToolCalls,
+			subtaskBudgetEnabled:     pc.cfg.SubtaskBudgetEnabled,
+			subtaskBudgetFactor:      pc.cfg.SubtaskBudgetFactor,
+			subtaskBudgetTypes:       pc.cfg.SubtaskBudgetTypes,
+			closureEnabled:           pc.cfg.ClosureEnforcementEnabled,
+			closeVerifyMinIdle:       pc.cfg.CloseVerifyMinIdleCalls,
+			closeVerifyCritic:        pc.cfg.CloseVerifyCritic,
+			adviserCloseLimit:        pc.cfg.AdviserCloseVerdictsBeforeStop,
+			progressWatchdogEnabled:  pc.cfg.ProgressWatchdogEnabled,
+			progressStallCalls:       pc.cfg.ProgressStallCalls,
+			progressLocalRepeatLimit: pc.cfg.ProgressLocalRepeatLimit,
+			progressBudgetFactor:     pc.cfg.ProgressBudgetFactor,
+			progressAdviserEnabled:   pc.cfg.ProgressAdviserEnabled,
+			adviserAbortLimit:        pc.cfg.AdviserAbortVerdictsBeforeStop,
 			buildMonitor: func() *executionMonitor {
 				return &executionMonitor{
 					enabled:        pc.cfg.ExecutionMonitorEnabled,
@@ -567,7 +629,44 @@ func (pc *providerController) GetProvider(
 		return nil, err
 	}
 
-	return pc.withFallback(ctx, prv, userID), nil
+	return pc.withConcurrencyLimit(pc.withFallback(ctx, prv, userID)), nil
+}
+
+// withConcurrencyLimit wraps a resolved provider with the shared adaptive
+// concurrency limiter of its name when LLM_CONCURRENCY_LIMIT is set. Flows,
+// assistants and test calls sharing a provider share its slots.
+func (pc *providerController) withConcurrencyLimit(prv provider.Provider) provider.Provider {
+	if prv == nil || pc.cfg == nil || pc.cfg.LLMConcurrencyLimit == 0 {
+		return prv
+	}
+
+	limit := pc.cfg.LLMConcurrencyLimit
+	if limit < 0 {
+		// Preflight mode: derive the capacity from the provider type table and
+		// the local-model slot reservation (qwen4 shares its GPU with Graphiti).
+		models := make([]string, 0, len(pconfig.AllAgentTypes))
+		for _, opt := range pconfig.AllAgentTypes {
+			models = append(models, prv.Model(opt))
+		}
+		limit = provider.KnownConcurrencyLimitForModels(prv.Type(), models)
+	}
+	if limit <= 0 {
+		return prv
+	}
+
+	key := prv.Name()
+	pc.limitersMx.Lock()
+	defer pc.limitersMx.Unlock()
+	if pc.limiters == nil {
+		pc.limiters = make(map[provider.ProviderName]*provider.AdaptiveLimiter)
+	}
+	limiter, ok := pc.limiters[key]
+	if !ok {
+		limiter = provider.NewAdaptiveLimiter(limit, limit)
+		pc.limiters[key] = limiter
+	}
+
+	return provider.WithConcurrencyLimit(prv, limiter)
 }
 
 func (pc *providerController) withFallback(

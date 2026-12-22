@@ -566,6 +566,16 @@ func TestPerformer_AnEmptyGeneratorPlanMustBeExplicit(t *testing.T) {
 	}
 }
 
+func TestPerformer_AGeneratorPlanNormalizesTheNoneSentinel(t *testing.T) {
+	list, err := decodeGeneratorSubtaskList(json.RawMessage(`{"subtasks":[{"title":"Recon","description":"map the target","type":"none","parallel_group":"none"},{"title":"Report","description":"write it up","type":"reporting","parallel_group":"recon-hosts"}],"message":"plan"}`))
+	require.NoError(t, err)
+	require.Len(t, list.Subtasks, 2)
+	assert.Empty(t, list.Subtasks[0].Type)
+	assert.Empty(t, list.Subtasks[0].ParallelGroup)
+	assert.Equal(t, "reporting", list.Subtasks[1].Type)
+	assert.Equal(t, "recon-hosts", list.Subtasks[1].ParallelGroup)
+}
+
 func (p *performerFailingProvider) Type() provider.ProviderType { return provider.ProviderOpenAI }
 
 func (p *performerFailingProvider) CallWithTools(
@@ -682,7 +692,7 @@ func TestPerformer_ExecToolCall_AnswersARepeatWithWhatTheToolSaidUntilItAborts(t
 	call := func() (string, error) {
 		return fp.execToolCall(
 			context.Background(), pconfig.OptionsTypePentester, 1, 0, result,
-			&executionMonitor{}, detector, &failureDetector{}, executor, nil, nil, nil,
+			&executionMonitor{}, detector, &failureDetector{}, &closureDetector{}, nil, executor, nil, nil, nil,
 		)
 	}
 
@@ -715,7 +725,7 @@ func TestPerformer_ExecToolCall_AnswersARepeatOfARefusedCallWithTheRefusal(t *te
 	for n := 1; n <= 3; n++ {
 		answer, err := fp.execToolCall(
 			context.Background(), pconfig.OptionsTypeAssistant, 1, 0, result,
-			&executionMonitor{}, detector, executor, nil, nil, nil,
+			&executionMonitor{}, detector, nil, nil, nil, executor, nil, nil, nil,
 		)
 		require.NoError(t, err, "call %d", n)
 		assert.Contains(t, answer, "task 1 is currently running", "call %d must carry the refusal", n)
@@ -739,13 +749,30 @@ func TestPerformer_ExecToolCall_ReturnsAnErrorNoCorrectionCanFixAtOnce(t *testin
 
 			_, err := fp.execToolCall(
 				context.Background(), pconfig.OptionsTypePentester, 1, 0, performerToolCallResult(),
-				&executionMonitor{}, &repeatingDetector{}, &failureDetector{}, executor, nil, nil, nil,
+				&executionMonitor{}, &repeatingDetector{}, &failureDetector{}, &closureDetector{}, nil, executor, nil, nil, nil,
 			)
 
 			assert.ErrorIs(t, err, tt.err)
 			assert.Equal(t, 1, executor.calls, "the call must not be tried again")
 		})
 	}
+}
+
+func TestPerformer_ExecToolCall_FeedsRecoverableErrorsBack(t *testing.T) {
+	fp := newFlowProvider()
+	fp.Provider = mock.NewProvider(provider.ProviderOpenAI, "openai", "gpt-5.6-sol")
+
+	toolErr := fmt.Errorf("bad enum value %q: %w", "nope", tools.ErrRecoverable)
+	executor := &performerExecutor{err: toolErr}
+
+	answer, err := fp.execToolCall(
+		context.Background(), pconfig.OptionsTypePentester, 1, 0, performerToolCallResult(),
+		&executionMonitor{}, &repeatingDetector{}, &failureDetector{}, &closureDetector{}, nil, executor, nil, nil, nil,
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, executor.calls, "a recoverable error must not be retried through the JSON corrector")
+	assert.Contains(t, answer, "bad enum value")
 }
 
 // usageCapturingQuerier creates chains and records usage writes; any other Querier method panics.
@@ -1195,44 +1222,17 @@ func TestPerformer_PerformAgentChain_WritesAMissingScopeToGraphitiAsADash(t *tes
 			}},
 		},
 		{
-			name:    "an agent the assistant started has neither a task nor a subtask",
+			name:    "a searcher turn is not stored in graphiti",
 			agent:   pconfig.OptionsTypeSearcher,
 			barrier: "search_result",
-			want: []performerGraphitiEpisode{
-				{
-					name:    "agent_response",
-					source:  "PentAGI searcher agent execution in flow 42",
-					content: "Agent: searcher\nResponse: hello\nContext: Task -, Subtask -\n\n",
-				},
-				{
-					name:   "tool_execution_search_result",
-					source: "PentAGI tool execution in flow 42",
-					content: "Tool: search_result\n" +
-						"Description: Send the complex search result as a answer for the user question to the user\n" +
-						"Barrier Function: true\nArguments: {}\nInvoked by: searcher Agent\nStatus: success\nResult: ok\n" +
-						"Context: Task -, Subtask -\n\n",
-				},
-			},
+			want:    nil,
 		},
 		{
-			name:    "a generator run has a task but no subtask",
+			name:    "a generator turn is not stored in graphiti",
 			agent:   pconfig.OptionsTypeGenerator,
 			taskID:  &taskID,
 			barrier: "subtask_list",
-			want: []performerGraphitiEpisode{
-				{
-					name:    "agent_response",
-					source:  "PentAGI generator agent execution in flow 42, task 7",
-					content: "Agent: generator\nResponse: hello\nContext: Task 7, Subtask -\n\n",
-				},
-				{
-					name:   "tool_execution_subtask_list",
-					source: "PentAGI tool execution in flow 42, task 7",
-					content: "Tool: subtask_list\nDescription: Send new generated subtask list to the user\n" +
-						"Barrier Function: true\nArguments: {}\nInvoked by: generator Agent\nStatus: success\nResult: ok\n" +
-						"Context: Task 7, Subtask -\n\n",
-				},
-			},
+			want:    nil,
 		},
 		{
 			name:      "an agent working on a subtask names both",
