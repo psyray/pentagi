@@ -265,6 +265,53 @@ func TestProgressWatchdogCaps(t *testing.T) {
 	assert.Equal(t, 0, countActions(actions[len(actions)-40:], watchdogNudge), "the capped watchdog stays silent")
 }
 
+func TestProgressWatchdog_RequiresTwoStallWindows(t *testing.T) {
+	w := testWatchdog()
+	w.stallCalls = 5
+	w.requiredStallWindows = 2
+
+	actions := fire(t, w, 5, 0)
+	assert.Equal(t, 0, countActions(actions, watchdogNudge), "the first stall window only counts, it must not nudge")
+	assert.Equal(t, 1, w.stallWindows)
+
+	actions = fire(t, w, 4, 5)
+	assert.Equal(t, 0, countActions(actions, watchdogNudge), "the second window is not complete yet")
+
+	actions = fire(t, w, 1, 9)
+	require.Equal(t, watchdogNudge, actions[0], "the second consecutive window must nudge")
+	assert.Equal(t, 0, w.stallWindows, "a trigger starts a fresh window count")
+}
+
+func TestProgressWatchdog_PollingIsNotLocalRepeatOrSameTool(t *testing.T) {
+	w := testWatchdog()
+	w.stallCalls = 1000
+	w.repeatLimit = 5
+	w.sameToolLimit = 5
+	args := []byte(`{"input":"tail -n 5 /work/results/scan.log"}`)
+
+	for i := 0; i < 20; i++ {
+		action := w.observe(tools.TerminalToolName, args, w.anchor.Add(time.Duration(i)*time.Second))
+		require.Equal(t, watchdogContinue, action, "polling call %d must not trigger", i+1)
+	}
+	assert.Equal(t, 20, w.callsSinceContact, "polling still counts toward the stall window")
+
+	w2 := testWatchdog()
+	w2.stallCalls = 1000
+	w2.sameToolLimit = 5
+	pidArgs := []byte(`{"input":"ps aux | grep ffuf | grep -v grep"}`)
+	for i := 0; i < 20; i++ {
+		assert.Equal(t, watchdogContinue, w2.observe(tools.TerminalToolName, pidArgs, w2.anchor))
+	}
+}
+
+func TestIsPollingCommand(t *testing.T) {
+	assert.True(t, isPollingCommand(tools.TerminalToolName, []byte(`{"input":"tail -n 20 /work/scan.log"}`)))
+	assert.True(t, isPollingCommand(tools.TerminalToolName, []byte(`{"input":"ps aux | grep ffuf"}`)))
+	assert.True(t, isPollingCommand(tools.TerminalToolName, []byte(`{"input":"kill -0 1234 && echo running"}`)))
+	assert.False(t, isPollingCommand(tools.TerminalToolName, []byte(`{"input":"nmap -p 80 10.0.0.1"}`)))
+	assert.False(t, isPollingCommand(tools.AdviceToolName, []byte(`{"question":"ps"}`)))
+}
+
 func TestProgressWatchdogDisabled(t *testing.T) {
 	var w *progressWatchdog
 	name, args := localCall(0)

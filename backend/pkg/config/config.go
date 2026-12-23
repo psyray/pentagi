@@ -399,8 +399,13 @@ type Config struct {
 	// Progress watchdog: detects a chain that is busy locally without advancing
 	// the engagement. It only nudges, then asks the adviser; it never stops a
 	// chain by itself. Disabled by default.
-	ProgressWatchdogEnabled  bool `env:"PROGRESS_WATCHDOG_ENABLED" envDefault:"false"`
-	ProgressStallCalls       int  `env:"PROGRESS_STALL_CALLS" envDefault:"40"`
+	ProgressWatchdogEnabled bool `env:"PROGRESS_WATCHDOG_ENABLED" envDefault:"false"`
+	ProgressStallCalls      int  `env:"PROGRESS_STALL_CALLS" envDefault:"40"`
+	// ProgressStallWindows is how many consecutive stall windows are required
+	// before the watchdog nudges. Two windows absorbs a legitimate burst of
+	// local polling (background job, PID check, script run) without waiting for
+	// a single window that a false positive could fill.
+	ProgressStallWindows     int  `env:"PROGRESS_STALL_WINDOWS" envDefault:"2"`
 	ProgressLocalRepeatLimit int  `env:"PROGRESS_LOCAL_REPEAT_LIMIT" envDefault:"12"`
 	ProgressBudgetFactor     int  `env:"PROGRESS_BUDGET_FACTOR" envDefault:"3"`
 	ProgressAdviserEnabled   bool `env:"PROGRESS_WATCHDOG_ADVISER" envDefault:"true"`

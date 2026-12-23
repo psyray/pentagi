@@ -231,6 +231,7 @@ type flowProvider struct {
 	// by itself; only two consecutive ABORT verdicts do, through the closure path.
 	progressWatchdogEnabled  bool
 	progressStallCalls       int
+	progressStallWindows     int
 	progressLocalRepeatLimit int
 	progressBudgetFactor     int
 	progressAdviserEnabled   bool
