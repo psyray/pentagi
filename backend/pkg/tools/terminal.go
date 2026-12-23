@@ -27,20 +27,23 @@ import (
 
 var errContainerNotOperational = errors.New("container runtime is not operational")
 
-// longRunningToolPattern matches the scan and cracking tools that routinely run
-// for minutes. Matching a token (not a substring) avoids detaching a wrapper such
-// as a `cat nmap.log`.
-var longRunningToolPattern = regexp.MustCompile(`(?i)(?:^|[\s;&|(/])(nmap|ffuf|gobuster|feroxbuster|dirb|dirsearch|wfuzz|nikto|masscan|hydra|medusa|sqlmap|nuclei|john|hashcat)(?:[\s;&|)]|$)`)
-
 // shouldAutoDetach reports whether a blocking terminal call must be started in
-// the background instead. A command that is already detached, or whose timeout
-// is within autoDetachThreshold, is left to the caller.
+// the background instead. A command that is already detached, whose timeout is
+// within autoDetachThreshold, that does not actually invoke a long-running tool
+// (its name only appearing as an argument does not count) or that bounds itself
+// with an inner `timeout` no longer than the threshold is left to the caller.
 func shouldAutoDetach(command string, detach bool, timeout time.Duration) bool {
 	if detach || timeout <= autoDetachThreshold {
 		return false
 	}
+	if !invokesLongRunningTool(command) {
+		return false
+	}
+	if bound, bounded := longRunningInnerTimeout(command); bounded && bound <= autoDetachThreshold {
+		return false
+	}
 
-	return longRunningToolPattern.MatchString(command)
+	return true
 }
 
 // autoDetachOutputPath names the file an auto-detached command streams its output
@@ -191,13 +194,19 @@ func (t *terminal) Handle(ctx context.Context, name string, args json.RawMessage
 			logger.WithError(err).Error("failed to unmarshal terminal action")
 			return "", fmt.Errorf("failed to unmarshal terminal action: %w", err)
 		}
-		timeout := t.normalizeExecTimeout(time.Duration(action.Timeout) * time.Second)
+		requestedTimeout := time.Duration(action.Timeout) * time.Second
+		timeout := t.normalizeExecTimeout(requestedTimeout)
 		if timeout > 0 {
 			timeout += defaultExtraExecTimeout
 		}
+		// Base the auto-detach decision on the timeout the agent asked for when
+		// provided, otherwise on the configured timeout without the extra margin,
+		// so a requested 120s is not auto-detached just because 5s were added.
+		autoDetachTimeout := requestedTimeout
+		autoDetachTimeout = max(autoDetachTimeout, timeout-defaultExtraExecTimeout)
 		detach := action.Detach.Bool()
 		outputFile := action.OutputFile
-		if shouldAutoDetach(action.Input, detach, timeout) {
+		if shouldAutoDetach(action.Input, detach, autoDetachTimeout) {
 			detach = true
 			if outputFile == "" {
 				outputFile = autoDetachOutputPath(time.Now())
@@ -208,7 +217,7 @@ func (t *terminal) Handle(ctx context.Context, name string, args json.RawMessage
 			}).Info("auto-detaching long-running command")
 		}
 		var job *BackgroundJob
-		if detach && t.jobs != nil && longRunningToolPattern.MatchString(action.Input) {
+		if detach && t.jobs != nil && invokesLongRunningTool(action.Input) {
 			// Detached cracking tools and scans are tracked so the flow can report
 			// their result a posteriori instead of having the agent poll the file.
 			job = t.jobs.Start(action.Input, outputFile, timeout, t.taskID, t.subtaskID, time.Now())
@@ -227,7 +236,7 @@ func (t *terminal) Handle(ctx context.Context, name string, args json.RawMessage
 			jobID := job.ID
 			jobs := t.jobs
 			onDone = func(output string, err error) {
-				jobs.Finish(jobID, output, err == nil, time.Now())
+				jobs.Finish(jobID, output, backgroundJobSucceeded(output, err), time.Now())
 			}
 		}
 
@@ -464,6 +473,18 @@ func (t *terminal) execCommandTracked(
 	}
 
 	return t.getExecResult(ctx, createResp.ID, timeout, false)
+}
+
+// backgroundJobSucceeded reports whether a finished tracked command really
+// succeeded. getExecResult returns the exit status as a trailing
+// "[exit code: N]" marker rather than an error, so the marker is what tells a
+// killed or failed pipeline (with `bash -o pipefail`) from a clean exit.
+func backgroundJobSucceeded(output string, err error) bool {
+	if err != nil {
+		return false
+	}
+
+	return strings.HasSuffix(strings.TrimSpace(output), "[exit code: 0]")
 }
 
 // withOutputDirPrefix makes sure the parent directory of a streamed output file

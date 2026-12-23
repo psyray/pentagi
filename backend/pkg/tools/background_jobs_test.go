@@ -111,7 +111,7 @@ func TestBackgroundJobs_FinishKeepsTheTailAndIsIdempotent(t *testing.T) {
 	// A second completion (the error path of a detached call) must not overwrite the first.
 	jobs.Finish(job.ID, "late failure", false, started.Add(2*time.Minute))
 
-	reports := jobs.CollectReports()
+	reports := jobs.CollectReports(nil, nil)
 	require.Len(t, reports, 1)
 	report := reports[0]
 	assert.Equal(t, job.ID, report.ID)
@@ -130,7 +130,7 @@ func TestBackgroundJobs_FinishUnknownIDIsANoOp(t *testing.T) {
 		jobs.Finish("bg-404", "output", true, time.Now())
 	})
 	assert.Empty(t, jobs.Running())
-	assert.Empty(t, jobs.CollectReports())
+	assert.Empty(t, jobs.CollectReports(nil, nil))
 }
 
 func TestBackgroundJobs_CollectReportsReturnsEachFinishedJobOnce(t *testing.T) {
@@ -141,14 +141,14 @@ func TestBackgroundJobs_CollectReportsReturnsEachFinishedJobOnce(t *testing.T) {
 
 	jobs.Finish(first.ID, "open 22/tcp", true, started.Add(30*time.Second))
 
-	reports := jobs.CollectReports()
+	reports := jobs.CollectReports(nil, nil)
 	require.Len(t, reports, 1)
 	assert.Equal(t, first.ID, reports[0].ID)
 	assert.True(t, reports[0].Succeeded)
-	assert.Empty(t, jobs.CollectReports(), "a reported job must not be reported again")
+	assert.Empty(t, jobs.CollectReports(nil, nil), "a reported job must not be reported again")
 
 	jobs.Finish(second.ID, "login found", false, started.Add(45*time.Second))
-	reports = jobs.CollectReports()
+	reports = jobs.CollectReports(nil, nil)
 	require.Len(t, reports, 1)
 	assert.Equal(t, second.ID, reports[0].ID)
 	assert.False(t, reports[0].Succeeded)
@@ -240,10 +240,10 @@ func TestBackgroundJobs_RegistryDropsTheOldestFinishedJobWhenExceedingTheBound(t
 
 func TestTerminal_BackgroundJobCommandWrapsTheCommandWithTimeoutAndNice(t *testing.T) {
 	assert.Equal(t,
-		"timeout 90s nice -n 10 bash -c 'hydra -l admin -P rockyou.txt ssh://10.0.0.1'",
+		"timeout 90s nice -n 10 bash -o pipefail -c 'hydra -l admin -P rockyou.txt ssh://10.0.0.1'",
 		backgroundJobCommand("hydra -l admin -P rockyou.txt ssh://10.0.0.1", 90*time.Second))
 	assert.Equal(t,
-		"timeout 1s nice -n 10 bash -c 'john --wordlist='\\''wl'\\'' h'",
+		"timeout 1s nice -n 10 bash -o pipefail -c 'john --wordlist='\\''wl'\\'' h'",
 		backgroundJobCommand("john --wordlist='wl' h", 0),
 		"a sub-second TTL still yields a valid timeout and single quotes survive")
 }
@@ -269,7 +269,7 @@ func TestTerminal_Handle_TracksALongRunningDetachedCommandAsABackgroundJob(t *te
 	assert.Contains(t, result, "BACKGROUND_JOB_STARTED id=bg-1 kind=cracking output=/work/jobs/bg-1.log ttl=20m0s")
 
 	payload := mock.execCreated.Cmd[len(mock.execCreated.Cmd)-1]
-	assert.Contains(t, payload, "timeout 1200s nice -n 10 bash -c")
+	assert.Contains(t, payload, "timeout 1200s nice -n 10 bash -o pipefail -c")
 	assert.Contains(t, payload, "hydra -l admin -P rockyou.txt ssh://10.0.0.1")
 	assert.Contains(t, payload, "/work/jobs/bg-1.log")
 
@@ -281,7 +281,7 @@ func TestTerminal_Handle_TracksALongRunningDetachedCommandAsABackgroundJob(t *te
 
 	// Let the detached goroutine finish so the job reports its result.
 	deadline := time.Now().Add(5 * time.Second)
-	for len(jobs.CollectReports()) == 0 && time.Now().Before(deadline) {
+	for len(jobs.CollectReports(nil, nil)) == 0 && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	assert.Empty(t, jobs.Running(), "the job must be finished once the command ends")
@@ -306,7 +306,7 @@ func TestTerminal_Handle_ReturnsTheOutputWhenATrackedJobFinishesBeforeTheQuickCh
 	assert.NotContains(t, result, "BACKGROUND_JOB_STARTED", "a command already done returns its output as today")
 	assert.Empty(t, jobs.Running())
 
-	reports := jobs.CollectReports()
+	reports := jobs.CollectReports(nil, nil)
 	require.Len(t, reports, 1)
 	assert.Equal(t, "bg-1", reports[0].ID)
 	assert.True(t, reports[0].Succeeded)
@@ -348,7 +348,7 @@ func TestTerminal_Handle_FinishesTheTrackedJobWhenTheCommandNeverStarts(t *testi
 	assert.Contains(t, result, "handled with error")
 	assert.Empty(t, jobs.Running(), "the job must not stay running when the command never started")
 
-	reports := jobs.CollectReports()
+	reports := jobs.CollectReports(nil, nil)
 	require.Len(t, reports, 1)
 	assert.False(t, reports[0].Succeeded)
 }
@@ -356,7 +356,7 @@ func TestTerminal_Handle_FinishesTheTrackedJobWhenTheCommandNeverStarts(t *testi
 func TestFlowToolsExecutor_BackgroundJobsHelpersDelegateToTheRegistry(t *testing.T) {
 	var nilFte *flowToolsExecutor
 	assert.Empty(t, nilFte.BackgroundJobsSummary())
-	assert.Nil(t, nilFte.CollectBackgroundJobReports())
+	assert.Nil(t, nilFte.CollectBackgroundJobReports(nil, nil))
 
 	jobs := newBackgroundJobs()
 	fte := &flowToolsExecutor{backgroundJobs: jobs}
@@ -364,10 +364,10 @@ func TestFlowToolsExecutor_BackgroundJobsHelpersDelegateToTheRegistry(t *testing
 	assert.Contains(t, fte.BackgroundJobsSummary(), job.ID)
 
 	jobs.Finish(job.ID, "done", true, time.Now())
-	reports := fte.CollectBackgroundJobReports()
+	reports := fte.CollectBackgroundJobReports(nil, nil)
 	require.Len(t, reports, 1)
 	assert.Equal(t, job.ID, reports[0].ID)
-	assert.Nil(t, fte.CollectBackgroundJobReports())
+	assert.Nil(t, fte.CollectBackgroundJobReports(nil, nil))
 }
 
 func TestTerminal_WithBackgroundJobsOptionSharesTheRegistry(t *testing.T) {
@@ -381,4 +381,190 @@ func TestTerminal_WithBackgroundJobsOptionSharesTheRegistry(t *testing.T) {
 		time.Minute, false, nil).(*terminal)
 	require.True(t, ok)
 	assert.Nil(t, plain.jobs)
+}
+
+func TestBackgroundJobs_InvocationDetectionIgnoresArgumentsAndWrappers(t *testing.T) {
+	cases := []struct {
+		name         string
+		command      string
+		wantLong     bool
+		wantCracking bool
+		wantInner    time.Duration
+		wantBounded  bool
+	}{
+		{
+			name:     "bg-8 and bg-9 poll a running hydra from echo, cat and ps",
+			command:  `sleep 45; echo "=== hydra still running? ==="; cat /work/jobs/bg-1.log; ps aux | grep "[h]ydra"`,
+			wantLong: false,
+		},
+		{
+			name:     "bg-4 and bg-5 check ffuf and hydra with echo and pgrep",
+			command:  `echo "=== FFUF results ==="; pgrep -af "ffuf|hydra"; tail -20 /work/jobs/bg-4.log`,
+			wantLong: false,
+		},
+		{
+			name:     "the tool name quoted in an echo is not an invocation",
+			command:  `echo "timeout 300 nmap -p- 10.0.0.1"`,
+			wantLong: false,
+		},
+		{
+			name:     "grepping a scan log is not a scan",
+			command:  `grep -i hydra /work/jobs/bg-2.log`,
+			wantLong: false,
+		},
+		{
+			name:     "reading a scan log is not a scan",
+			command:  `cat /work/nmap.log`,
+			wantLong: false,
+		},
+		{
+			name:     "a loop over result files only echoes names",
+			command:  `for f in /work/results/*; do echo "=== ffuf $f ==="; done`,
+			wantLong: false,
+		},
+		{
+			name:     "a conditional pgrep probe is not an invocation",
+			command:  `if pgrep -f hydra >/dev/null; then echo running; fi`,
+			wantLong: false,
+		},
+		{
+			name:     "command -v only tests existence",
+			command:  `command -v hydra`,
+			wantLong: false,
+		},
+		{
+			name:        "bg-1 pipelines a bounded nmap into tail",
+			command:     `timeout -s KILL 300 nmap -p- 10.129.6.17 -oN /work/results/nmap_full.txt | tail -50`,
+			wantLong:    true,
+			wantInner:   300 * time.Second,
+			wantBounded: true,
+		},
+		{
+			name:        "bg-2 wraps nmap with a 420 second timeout",
+			command:     `timeout 420 nmap -sV -p 1-65535 10.129.6.17`,
+			wantLong:    true,
+			wantInner:   420 * time.Second,
+			wantBounded: true,
+		},
+		{
+			name:        "bg-3 runs a bounded nmap in a multi-command script",
+			command:     `mkdir -p /work/results && timeout -s KILL 90 nmap -sV -p 1-1000 10.129.6.17 -oN /work/results/nmap.txt; cat /work/results/nmap.txt`,
+			wantLong:    true,
+			wantInner:   90 * time.Second,
+			wantBounded: true,
+		},
+		{
+			name:         "bg-6 runs hydra with a 90 second timeout",
+			command:      `timeout -s KILL 90 hydra -l admin -P /usr/share/wordlists/rockyou.txt ssh://10.129.6.17`,
+			wantLong:     true,
+			wantCracking: true,
+			wantInner:    90 * time.Second,
+			wantBounded:  true,
+		},
+		{
+			name:         "bg-7 pipelines hydra into tail",
+			command:      `timeout -s KILL 90 hydra -l admin -P /usr/share/wordlists/rockyou.txt ssh://10.129.6.17 2>&1 | tail -20`,
+			wantLong:     true,
+			wantCracking: true,
+			wantInner:    90 * time.Second,
+			wantBounded:  true,
+		},
+		{
+			name:        "bg-10 runs ffuf with a 190 second timeout",
+			command:     `timeout -s KILL 190 ffuf -w /usr/share/wordlists/dirb/common.txt -u http://10.129.6.17/FUZZ -o /work/results/ffuf.json`,
+			wantLong:    true,
+			wantInner:   190 * time.Second,
+			wantBounded: true,
+		},
+		{
+			name:        "sudo and timeout wrappers still expose the tool",
+			command:     `sudo -u root timeout -s KILL 300 nmap -p- 10.0.0.1`,
+			wantLong:    true,
+			wantInner:   300 * time.Second,
+			wantBounded: true,
+		},
+		{
+			name:         "env, assignments and nice wrappers still expose hydra",
+			command:      `FOO=bar env BAR=baz nice -n 10 hydra -l admin -P wl.txt 10.0.0.1`,
+			wantLong:     true,
+			wantCracking: true,
+		},
+		{
+			name:        "stdbuf wrapper still exposes nmap with its timeout",
+			command:     `stdbuf -oL timeout 300 nmap -p- 10.0.0.1`,
+			wantLong:    true,
+			wantInner:   300 * time.Second,
+			wantBounded: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.wantLong, invokesLongRunningTool(tc.command))
+			assert.Equal(t, tc.wantCracking, invokesCrackingTool(tc.command))
+			inner, bounded := longRunningInnerTimeout(tc.command)
+			assert.Equal(t, tc.wantInner, inner)
+			assert.Equal(t, tc.wantBounded, bounded)
+		})
+	}
+}
+
+func TestBackgroundJobs_ClassifyRequiresARealCrackingInvocation(t *testing.T) {
+	assert.Equal(t, BackgroundJobKindScan,
+		classifyBackgroundJobKind(`sleep 10; echo "hydra still running?"; ps aux | grep hydra`))
+	assert.Equal(t, BackgroundJobKindScan, classifyBackgroundJobKind(`echo hashcat`))
+	assert.Equal(t, BackgroundJobKindCracking,
+		classifyBackgroundJobKind(`timeout -s KILL 90 hydra -l admin -P wl.txt ssh://10.0.0.1`))
+	assert.Equal(t, BackgroundJobKindCracking,
+		classifyBackgroundJobKind(`john --wordlist=rockyou.txt hashes.txt`))
+}
+
+func TestBackgroundJobs_CollectReportsFiltersByOwnerAndLeavesOthersPending(t *testing.T) {
+	jobs := newBackgroundJobs()
+	started := time.Unix(1766500000, 0)
+	taskID, otherTaskID := int64(1), int64(2)
+	subtaskA, subtaskB := int64(10), int64(11)
+
+	jobA := jobs.Start("nmap -p- 10.0.0.1", "", time.Minute, &taskID, &subtaskA, started)
+	jobB := jobs.Start("hydra ssh://10.0.0.1", "", time.Minute, &taskID, &subtaskB, started)
+	jobC := jobs.Start("ffuf -u http://10.0.0.1/FUZZ", "", time.Minute, &otherTaskID, &subtaskA, started)
+	jobNil := jobs.Start("john hashes.txt", "", time.Minute, nil, nil, started)
+	for _, job := range []string{jobA.ID, jobB.ID, jobC.ID, jobNil.ID} {
+		jobs.Finish(job, "done", true, started.Add(time.Second))
+	}
+
+	// Same values, different pointer: ownership is compared by value.
+	requesterTask, requesterSubtask := int64(1), int64(10)
+	reports := jobs.CollectReports(&requesterTask, &requesterSubtask)
+	require.Len(t, reports, 1)
+	assert.Equal(t, jobA.ID, reports[0].ID)
+	require.NotNil(t, reports[0].TaskID)
+	require.NotNil(t, reports[0].SubtaskID)
+	assert.Equal(t, taskID, *reports[0].TaskID)
+	assert.Equal(t, subtaskA, *reports[0].SubtaskID)
+	assert.Empty(t, jobs.CollectReports(&requesterTask, &requesterSubtask),
+		"a reported job must not be reported again")
+
+	reports = jobs.CollectReports(&requesterTask, &subtaskB)
+	require.Len(t, reports, 1)
+	assert.Equal(t, jobB.ID, reports[0].ID)
+
+	reports = jobs.CollectReports(&otherTaskID, &subtaskA)
+	require.Len(t, reports, 1)
+	assert.Equal(t, jobC.ID, reports[0].ID)
+
+	assert.Empty(t, jobs.CollectReports(&taskID, nil), "a subtask mismatch is not delivered")
+	reports = jobs.CollectReports(nil, nil)
+	require.Len(t, reports, 1)
+	assert.Equal(t, jobNil.ID, reports[0].ID)
+	assert.Nil(t, reports[0].TaskID)
+	assert.Nil(t, reports[0].SubtaskID)
+	assert.Empty(t, jobs.CollectReports(nil, nil))
+}
+
+func TestTerminal_BackgroundJobSucceededRequiresACleanExitCode(t *testing.T) {
+	assert.True(t, backgroundJobSucceeded("cracked\n[exit code: 0]", nil))
+	assert.False(t, backgroundJobSucceeded("killed\n[exit code: 124]", nil))
+	assert.False(t, backgroundJobSucceeded("cracked\n[exit code: 0]", assert.AnError))
+	assert.False(t, backgroundJobSucceeded("cracked\n[exit code: 0] trailing", nil))
 }

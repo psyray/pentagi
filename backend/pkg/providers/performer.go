@@ -346,13 +346,17 @@ func (fp *flowProvider) performAgentChain(
 		}
 
 		// Background jobs (detached cracking tools and long scans) report back
-		// here: each finished result is injected once so the agent reads it
-		// without polling the output file.
-		if reports := fp.collectBackgroundJobReports(); len(reports) > 0 {
+		// here: each finished result is injected once into the chain that owns the
+		// job, so the agent reads it without polling the output file.
+		if reports := fp.collectBackgroundJobReports(taskID, subtaskID); len(reports) > 0 {
 			for _, report := range reports {
 				chain = append(chain, llms.TextParts(llms.ChatMessageTypeHuman, backgroundJobReportMessage(report)))
-				fp.recordHarnessEvent(ctx, taskID, subtaskID, chainID, string(optAgentType),
-					harnessEventBackgroundJobDone, backgroundJobDoneDetail(report))
+				detail := backgroundJobDoneDetail(report)
+				detail["agent"] = string(optAgentType)
+				// The event belongs to the job owner, not to the chain that
+				// happened to drain it.
+				fp.recordHarnessEvent(ctx, report.TaskID, report.SubtaskID, chainID, string(optAgentType),
+					harnessEventBackgroundJobDone, detail)
 			}
 			if err := fp.updateMsgChain(ctx, optAgentType, chainID, chain, rollLastUpdateTime()); err != nil {
 				obs.LogErrorOrCancel(logger, err, "failed to update msg chain with background job results")

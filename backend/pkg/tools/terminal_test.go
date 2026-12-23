@@ -1266,6 +1266,18 @@ func TestTerminal_ShouldAutoDetach(t *testing.T) {
 		{"already detached", "nmap -p- 10.0.0.1", true, 1205 * time.Second, false},
 		{"ordinary command stays blocking", "ls -la /work", false, 1205 * time.Second, false},
 		{"reading a scan log is not a scan", "cat /work/nmap.log", false, 1205 * time.Second, false},
+		{"bg-1 bounded nmap pipeline still detaches", `timeout -s KILL 300 nmap -p- 10.129.6.17 -oN /work/results/nmap_full.txt | tail -50`, false, 1205 * time.Second, true},
+		{"bg-2 bounded nmap detaches", `timeout 420 nmap -sV -p 1-65535 10.129.6.17`, false, 1205 * time.Second, true},
+		{"bg-3 inner 90s timeout stays blocking", `mkdir -p /work/results && timeout -s KILL 90 nmap -sV -p 1-1000 10.129.6.17 -oN /work/results/nmap.txt; cat /work/results/nmap.txt`, false, 1205 * time.Second, false},
+		{"bg-4 ffuf in echo and pgrep is not a scan", `echo "=== FFUF results ==="; pgrep -af "ffuf|hydra"; tail -20 /work/jobs/bg-4.log`, false, 1205 * time.Second, false},
+		{"bg-5 hydra in echo is not a scan", `echo "=== hydra done ==="; cat /work/jobs/bg-5.log`, false, 1205 * time.Second, false},
+		{"bg-6 inner 90s timeout stays blocking", `timeout -s KILL 90 hydra -l admin -P /usr/share/wordlists/rockyou.txt ssh://10.129.6.17`, false, 1205 * time.Second, false},
+		{"bg-7 inner 90s timeout pipeline stays blocking", `timeout -s KILL 90 hydra -l admin -P /usr/share/wordlists/rockyou.txt ssh://10.129.6.17 2>&1 | tail -20`, false, 1205 * time.Second, false},
+		{"bg-8 polling wrapper is not tracked", `sleep 45; echo "=== hydra still running? ==="; cat /work/jobs/bg-8.log; ps aux | grep "[h]ydra"`, false, 1205 * time.Second, false},
+		{"bg-9 polling wrapper is not tracked", `sleep 30; echo "hydra still running?"; ps aux | grep hydra`, false, 1205 * time.Second, false},
+		{"bg-10 inner 190s timeout detaches", `timeout -s KILL 190 ffuf -w /usr/share/wordlists/dirb/common.txt -u http://10.129.6.17/FUZZ -o /work/results/ffuf.json`, false, 1205 * time.Second, true},
+		{"inner timeout of exactly the threshold stays blocking", `timeout 120 hydra -l admin -P wl.txt 10.0.0.1`, false, 1205 * time.Second, false},
+		{"inner timeout above the threshold detaches", `timeout 121 hydra -l admin -P wl.txt 10.0.0.1`, false, 1205 * time.Second, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1278,6 +1290,58 @@ func TestTerminal_AutoDetachOutputPath(t *testing.T) {
 	path := autoDetachOutputPath(time.Unix(1766500000, 0))
 	assert.True(t, strings.HasPrefix(path, "/work/auto-detach-"), "got %q", path)
 	assert.True(t, strings.HasSuffix(path, ".log"), "got %q", path)
+}
+
+func TestTerminal_Handle_DoesNotAutoDetachARequestedTimeoutOf120Seconds(t *testing.T) {
+	jobs := newBackgroundJobs()
+	mock := &fakeDockerClient{
+		isRunning:      true,
+		execCreateResp: client.ExecCreateResult{ID: "exec-nmap-120"},
+		attachOutput:   []byte("scan finished"),
+		inspectResp:    client.ExecInspectResult{ExitCode: 0},
+	}
+	term := terminalFor(mock, &recordingTermLog{})
+	term.jobs = jobs
+
+	// The normalized timeout becomes 125s because of the 5s margin, but the user
+	// asked for 120s, so the command must stay blocking and untracked.
+	result, err := term.Handle(t.Context(), TerminalToolName, json.RawMessage(
+		`{"input":"nmap -p- 10.0.0.1","cwd":"/work","detach":false,"timeout":120,"message":"m"}`))
+
+	require.NoError(t, err)
+	assert.Contains(t, result, "scan finished")
+	assert.NotContains(t, result, "BACKGROUND_JOB_STARTED")
+	assert.Empty(t, jobs.jobs)
+	assert.False(t, mock.execCreated.TTY, "the blocking scan keeps the non-TTY batch mode")
+}
+
+func TestTerminal_Handle_MarksATrackedJobFailedWhenTheCommandExitsNonZero(t *testing.T) {
+	jobs := newBackgroundJobs()
+	mock := &fakeDockerClient{
+		isRunning:      true,
+		execCreateResp: client.ExecCreateResult{ID: "exec-job-fail"},
+		attachOutput:   []byte("killed by timeout"),
+		inspectResp:    client.ExecInspectResult{ExitCode: 124},
+	}
+	term := terminalFor(mock, &recordingTermLog{})
+	term.jobs = jobs
+
+	_, err := term.Handle(t.Context(), TerminalToolName, json.RawMessage(
+		`{"input":"hydra -l admin -P rockyou.txt ssh://10.0.0.1","cwd":"/work","detach":true,"timeout":90,"message":"m"}`))
+
+	require.NoError(t, err)
+	var reports []BackgroundJobReport
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if found := jobs.CollectReports(nil, nil); len(found) > 0 {
+			reports = found
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	require.Len(t, reports, 1)
+	assert.False(t, reports[0].Succeeded, "a non-zero exit code must mark the job failed")
+	assert.Contains(t, reports[0].TailOutput, "[exit code: 124]")
 }
 
 // terminalLargeFileContent numbers every line and holds no NUL, so a lost or zeroed chunk shows.

@@ -93,6 +93,7 @@ func TestBackgroundJobReportMessageGuardsAnEmptyTail(t *testing.T) {
 }
 
 func TestBackgroundJobDoneDetailTruncatesTheCommandAndTheTail(t *testing.T) {
+	taskID, subtaskID := int64(11), int64(22)
 	detail := backgroundJobDoneDetail(tools.BackgroundJobReport{
 		ID:         "bg-3",
 		Kind:       tools.BackgroundJobKindScan,
@@ -101,6 +102,8 @@ func TestBackgroundJobDoneDetailTruncatesTheCommandAndTheTail(t *testing.T) {
 		Duration:   1200 * time.Millisecond,
 		Succeeded:  false,
 		TailOutput: strings.Repeat("t", backgroundJobDetailTailLimit+50),
+		TaskID:     &taskID,
+		SubtaskID:  &subtaskID,
 	})
 
 	assert.Equal(t, "bg-3", detail["id"])
@@ -108,16 +111,25 @@ func TestBackgroundJobDoneDetailTruncatesTheCommandAndTheTail(t *testing.T) {
 	assert.Equal(t, false, detail["succeeded"])
 	assert.Equal(t, int64(1200), detail["duration_ms"])
 	assert.Equal(t, "/work/jobs/bg-3.log", detail["output_file"])
+	assert.Equal(t, int64(11), detail["task_id"])
+	assert.Equal(t, int64(22), detail["subtask_id"])
 	assert.Len(t, []rune(detail["command"].(string)), backgroundJobDetailCommandLimit+3)
 	assert.Len(t, []rune(detail["tail"].(string)), backgroundJobDetailTailLimit+3)
+}
+
+func TestBackgroundJobDoneDetailOmitsMissingOwnerIDs(t *testing.T) {
+	detail := backgroundJobDoneDetail(tools.BackgroundJobReport{ID: "bg-4"})
+
+	assert.NotContains(t, detail, "task_id")
+	assert.NotContains(t, detail, "subtask_id")
 }
 
 func TestFlowProvider_BackgroundJobsHelpersAreNilSafe(t *testing.T) {
 	fp := &flowProvider{}
 	assert.Empty(t, fp.backgroundJobsSummary())
-	assert.Nil(t, fp.collectBackgroundJobReports())
+	assert.Nil(t, fp.collectBackgroundJobReports(nil, nil))
 
 	var nilProvider *flowProvider
 	assert.Empty(t, nilProvider.backgroundJobsSummary())
-	assert.Nil(t, nilProvider.collectBackgroundJobReports())
+	assert.Nil(t, nilProvider.collectBackgroundJobReports(nil, nil))
 }
