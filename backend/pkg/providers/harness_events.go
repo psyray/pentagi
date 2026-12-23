@@ -14,16 +14,18 @@ import (
 const harnessEventInsertTimeout = 3 * time.Second
 
 const (
-	harnessEventChainStart       = "chain_start"
-	harnessEventClosureVerdict   = "closure_verdict"
-	harnessEventClosureCritic    = "closure_critic"
-	harnessEventClosureAccepted  = "closure_accepted"
-	harnessEventClosureForced    = "closure_forced"
-	harnessEventAdviserConsult   = "adviser_consult"
-	harnessEventObserverNudge    = "observer_nudge"
-	harnessEventObserverAdvisory = "observer_advisory"
-	harnessEventSubtaskOverrun   = "subtask_overrun"
-	harnessEventDeadEnd          = "dead_end"
+	harnessEventChainStart         = "chain_start"
+	harnessEventClosureVerdict     = "closure_verdict"
+	harnessEventClosureCritic      = "closure_critic"
+	harnessEventClosureAccepted    = "closure_accepted"
+	harnessEventClosureForced      = "closure_forced"
+	harnessEventAdviserConsult     = "adviser_consult"
+	harnessEventObserverNudge      = "observer_nudge"
+	harnessEventObserverAdvisory   = "observer_advisory"
+	harnessEventSubtaskOverrun     = "subtask_overrun"
+	harnessEventDeadEnd            = "dead_end"
+	harnessEventBackgroundJobStart = "background_job_start"
+	harnessEventBackgroundJobDone  = "background_job_done"
 )
 
 // harnessEventSink is the narrow database contract of the harness

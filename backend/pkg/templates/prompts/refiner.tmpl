@@ -298,4 +298,18 @@ The catalogue below lists the curated skills and references stored for this enga
 {{.SkillCatalogue}}
 {{end}}
 
+{{if .BackgroundJobs}}
+
+## BACKGROUND JOBS
+
+<background_jobs_protocol>
+Long-running cracking tools (john, hashcat, hydra, medusa) and long scans are detached by the harness and listed below as background jobs.
+- A running job is already executing: do NOT re-plan it as a new subtask and do NOT add polling subtasks (tail/sleep/ps loops) for it.
+- A finished job has already returned its output: do NOT schedule it again, build on its result.
+- When a planned subtask only waits for one of these jobs, drop it: the harness injects the job result into the agent context when it completes.
+</background_jobs_protocol>
+
+{{.BackgroundJobs}}
+{{end}}
+
 {{.ToolPlaceholder}}

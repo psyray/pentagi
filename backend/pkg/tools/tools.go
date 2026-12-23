@@ -194,9 +194,10 @@ type flowToolsExecutor struct {
 	functions      *Functions
 	replacer       anonymizer.Replacer
 
-	definitions map[string]llms.FunctionDefinition
-	handlers    map[string]ExecutorHandler
-	metaBudget  *metaBudget
+	definitions    map[string]llms.FunctionDefinition
+	handlers       map[string]ExecutorHandler
+	metaBudget     *metaBudget
+	backgroundJobs *backgroundJobs
 
 	// The detector and the surfacer are flow scoped: the "already surfaced"
 	// set must not leak between flows.
@@ -361,6 +362,13 @@ type FlowToolsExecutor interface {
 	// SkillsEnabled reports that switch to the prompt builder.
 	SkillsEnabled() bool
 
+	// BackgroundJobsSummary lists the flow's detached long-running jobs for the
+	// refiner prompt.
+	BackgroundJobsSummary() string
+	// CollectBackgroundJobReports returns each finished job once so the provider
+	// can inject its output into the agent chain a posteriori.
+	CollectBackgroundJobReports() []BackgroundJobReport
+
 	Prepare(ctx context.Context) error
 	Release(ctx context.Context) error
 	GetCustomExecutor(cfg CustomExecutorConfig) (ContextToolsExecutor, error)
@@ -412,16 +420,17 @@ func NewFlowToolsExecutor(
 	}
 
 	return &flowToolsExecutor{
-		db:          db,
-		docker:      docker,
-		functions:   functions,
-		replacer:    sharedReplacer,
-		cfg:         cfg,
-		flowID:      flowID,
-		userID:      userID,
-		metaBudget:  newMetaBudget(cfg),
-		definitions: make(map[string]llms.FunctionDefinition),
-		handlers:    make(map[string]ExecutorHandler),
+		db:             db,
+		docker:         docker,
+		functions:      functions,
+		replacer:       sharedReplacer,
+		cfg:            cfg,
+		flowID:         flowID,
+		userID:         userID,
+		metaBudget:     newMetaBudget(cfg),
+		backgroundJobs: newBackgroundJobs(),
+		definitions:    make(map[string]llms.FunctionDefinition),
+		handlers:       make(map[string]ExecutorHandler),
 	}, nil
 }
 
@@ -485,6 +494,26 @@ func (fte *flowToolsExecutor) SetSkillsEnabled(enabled bool) {
 
 func (fte *flowToolsExecutor) SkillsEnabled() bool {
 	return !fte.skillsDisabled
+}
+
+// BackgroundJobsSummary returns the compact summary of the flow's detached
+// long-running jobs. Nil-safe: an executor without a registry renders nothing.
+func (fte *flowToolsExecutor) BackgroundJobsSummary() string {
+	if fte == nil || fte.backgroundJobs == nil {
+		return ""
+	}
+
+	return fte.backgroundJobs.Summary()
+}
+
+// CollectBackgroundJobReports drains the finished jobs that were not injected
+// yet, so each result reaches the agent chain exactly once.
+func (fte *flowToolsExecutor) CollectBackgroundJobReports() []BackgroundJobReport {
+	if fte == nil || fte.backgroundJobs == nil {
+		return nil
+	}
+
+	return fte.backgroundJobs.CollectReports()
 }
 
 // activeSkillStore is the store the tools and the legacy aliases may read. A
@@ -1006,6 +1035,7 @@ func (fte *flowToolsExecutor) GetAssistantExecutor(cfg AssistantExecutorConfig) 
 		fte.tlp,
 		time.Duration(fte.cfg.TerminalToolTimeout)*time.Second,
 		fte.cfg.SubtaskWorkspaceIsolation,
+		WithBackgroundJobs(fte.backgroundJobs),
 	)
 
 	definitions := []llms.FunctionDefinition{
@@ -1272,6 +1302,7 @@ func (fte *flowToolsExecutor) GetInstallerExecutor(cfg InstallerExecutorConfig) 
 		fte.tlp,
 		time.Duration(fte.cfg.TerminalToolTimeout)*time.Second,
 		fte.cfg.SubtaskWorkspaceIsolation,
+		WithBackgroundJobs(fte.backgroundJobs),
 	)
 
 	ce := &customExecutor{
@@ -1386,6 +1417,7 @@ func (fte *flowToolsExecutor) GetCoderExecutor(cfg CoderExecutorConfig) (Context
 		fte.tlp,
 		time.Duration(fte.cfg.TerminalToolTimeout)*time.Second,
 		fte.cfg.SubtaskWorkspaceIsolation,
+		WithBackgroundJobs(fte.backgroundJobs),
 	)
 
 	ce := &customExecutor{
@@ -1519,6 +1551,7 @@ func (fte *flowToolsExecutor) GetPentesterExecutor(cfg PentesterExecutorConfig) 
 		fte.tlp,
 		time.Duration(fte.cfg.TerminalToolTimeout)*time.Second,
 		fte.cfg.SubtaskWorkspaceIsolation,
+		WithBackgroundJobs(fte.backgroundJobs),
 	)
 
 	ce := &customExecutor{
@@ -1732,6 +1765,7 @@ func (fte *flowToolsExecutor) GetGeneratorExecutor(cfg GeneratorExecutorConfig) 
 		fte.tlp,
 		time.Duration(fte.cfg.TerminalToolTimeout)*time.Second,
 		fte.cfg.SubtaskWorkspaceIsolation,
+		WithBackgroundJobs(fte.backgroundJobs),
 	)
 
 	ce := &customExecutor{
@@ -1806,6 +1840,7 @@ func (fte *flowToolsExecutor) GetRefinerExecutor(cfg RefinerExecutorConfig) (Con
 		fte.tlp,
 		time.Duration(fte.cfg.TerminalToolTimeout)*time.Second,
 		fte.cfg.SubtaskWorkspaceIsolation,
+		WithBackgroundJobs(fte.backgroundJobs),
 	)
 
 	ce := &customExecutor{
@@ -1876,6 +1911,7 @@ func (fte *flowToolsExecutor) GetMemoristExecutor(cfg MemoristExecutorConfig) (C
 		fte.tlp,
 		time.Duration(fte.cfg.TerminalToolTimeout)*time.Second,
 		fte.cfg.SubtaskWorkspaceIsolation,
+		WithBackgroundJobs(fte.backgroundJobs),
 	)
 
 	ce := &customExecutor{

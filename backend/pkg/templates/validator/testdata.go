@@ -108,6 +108,10 @@ func CreateDummyTemplateData() map[string]any {
 			"\nUse read_skill(slug=\"...\") to load a full procedure, or one section of it.\n" +
 			"</available_skills>",
 
+		"BackgroundJobs": "<background_jobs>\n" +
+			"- id=bg-1 kind=cracking state=running 12s/20m0s command=\"hydra -l admin -P rockyou.txt ssh://10.0.0.1\" output=/work/jobs/bg-1.log\n" +
+			"</background_jobs>",
+
 		// Input/Output data
 		"Input":    "Test input for the task",
 		"Question": "Test question for processing",
