@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
+	"pentagi/pkg/config"
 	"pentagi/pkg/database"
 	"pentagi/pkg/providers"
 	"pentagi/pkg/tools"
@@ -195,6 +197,66 @@ func TestSubtasks_GenerateSubtasks_WritesNoMoreThanTheCeiling(t *testing.T) {
 	require.Len(t, titles, 15)
 	assert.Equal(t, "step 1", titles[0])
 	assert.Equal(t, "step 15", titles[14], "the plan is cut from its tail")
+}
+
+func TestFlowContext_EndgameActive(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	budget := &config.Config{FlowTimeBudgetMinutes: 120, FlowEndgameWindowMinutes: 15}
+
+	cases := []struct {
+		name      string
+		cfg       *config.Config
+		startedAt time.Time
+		want      bool
+	}{
+		{"no config disables endgame", nil, now.Add(-119 * time.Minute), false},
+		{"zero budget disables endgame", &config.Config{}, now.Add(-119 * time.Minute), false},
+		{"unknown start disables endgame", budget, time.Time{}, false},
+		{"mid run is not endgame", budget, now.Add(-90 * time.Minute), false},
+		{"inside the fifteen minute window", budget, now.Add(-106 * time.Minute), true},
+		{"past the budget", budget, now.Add(-121 * time.Minute), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fc := &FlowContext{Config: tc.cfg, StartedAt: tc.startedAt}
+			assert.Equal(t, tc.want, fc.endgameActive(now))
+		})
+	}
+}
+
+func TestTask_EndgameLimitsParallelismToOne(t *testing.T) {
+	cfg := &config.Config{
+		ParallelSubtasksEnabled:  true,
+		ParallelSubtasksMax:      4,
+		FlowTimeBudgetMinutes:    120,
+		FlowEndgameWindowMinutes: 15,
+	}
+	tw := &taskWorker{taskCtx: &TaskContext{FlowContext: FlowContext{
+		Config:    cfg,
+		StartedAt: time.Now().Add(-110 * time.Minute),
+	}}}
+	assert.Equal(t, 1, tw.parallelSubtasksLimit(), "endgame finishes one track at a time")
+
+	tw.taskCtx.StartedAt = time.Now().Add(-60 * time.Minute)
+	assert.Equal(t, 4, tw.parallelSubtasksLimit(), "outside the endgame window the configured parallelism applies")
+}
+
+func TestSubtasks_RefineSubtasks_SkipsTheRefinerDuringEndgame(t *testing.T) {
+	plan := []database.Subtask{{ID: 2, Status: database.SubtaskStatusCreated, Title: "next step"}}
+	q := &generatorFakeQuerier{subtasks: plan}
+	cfg := &config.Config{FlowTimeBudgetMinutes: 120, FlowEndgameWindowMinutes: 15}
+	stc := NewSubtaskController(&TaskContext{
+		TaskID: 5,
+		FlowContext: FlowContext{
+			DB:        q,
+			Config:    cfg,
+			StartedAt: time.Now().Add(-110 * time.Minute),
+			Provider:  generatorFakeProvider{refineErr: errors.New("refiner must not be called in endgame")},
+		},
+	})
+
+	require.NoError(t, stc.RefineSubtasks(context.Background()))
+	assert.Equal(t, plan, q.subtasks, "the endgame must not create a new subtask")
 }
 
 func TestSubtasks_RefineSubtasks_LeavesTheRoomTheCeilingAllowsBesideWhatTheTaskHolds(t *testing.T) {

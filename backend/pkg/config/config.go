@@ -430,6 +430,17 @@ type Config struct {
 	// small. Assistant, generator and refiner keep their persistent chains.
 	WorkerFreshChain bool `env:"WORKER_FRESH_CHAIN" envDefault:"true"`
 
+	// === Flow Endgame ===
+	// A benchmark or a timed engagement runs under an external wall-clock cap
+	// (BenchDash stops the flow at max_time_minutes). When the remaining time
+	// left before that cap is inside the endgame window, the harness stops
+	// creating new subtasks and finishes one track at a time so the last
+	// minutes are spent completing work instead of spawning subtasks that will
+	// never run. A non-positive budget disables the endgame (default, so the
+	// production instances are unchanged unless configured).
+	FlowTimeBudgetMinutes    int `env:"FLOW_TIME_BUDGET_MINUTES" envDefault:"0"`
+	FlowEndgameWindowMinutes int `env:"FLOW_ENDGAME_WINDOW_MINUTES" envDefault:"15"`
+
 	// Parallel subtasks: independent subtasks sharing a non-empty parallel_group and
 	// whose depends_on are satisfied may run concurrently, bounded by the limit.
 	ParallelSubtasksEnabled bool `env:"PARALLEL_SUBTASKS_ENABLED" envDefault:"true"`

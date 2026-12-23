@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"time"
 
 	"pentagi/pkg/database"
 	"pentagi/pkg/providers"
@@ -151,6 +152,20 @@ func (stc *subtaskController) withinCeiling(ctx context.Context, plan []tools.Su
 }
 
 func (stc *subtaskController) RefineSubtasks(ctx context.Context) error {
+	// Endgame: inside the last minutes before the external wall-clock budget,
+	// do not create any new subtask. A plan extension launched now would never
+	// run (campaign 58, subtasks 7491-7493); finish the current track instead.
+	if stc.taskCtx.endgameActive(time.Now()) {
+		logrus.WithContext(ctx).WithFields(logrus.Fields{
+			"flow_id":    stc.taskCtx.FlowID,
+			"task_id":    stc.taskCtx.TaskID,
+			"budget_min": stc.taskCtx.Config.FlowTimeBudgetMinutes,
+			"window_min": stc.taskCtx.Config.FlowEndgameWindowMinutes,
+			"started_at": stc.taskCtx.StartedAt,
+		}).Warn("endgame window active: skipping subtask refinement, no new subtask will be created")
+		return nil
+	}
+
 	subtasks, err := stc.taskCtx.DB.GetTaskSubtasks(ctx, stc.taskCtx.TaskID)
 	if err != nil {
 		return fmt.Errorf("failed to get task %d subtasks: %w", stc.taskCtx.TaskID, err)

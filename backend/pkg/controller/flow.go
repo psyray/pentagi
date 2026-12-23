@@ -210,6 +210,17 @@ func skillPackIDs(ids []uuid.UUID) []string {
 	return out
 }
 
+// flowStartedAt returns the flow creation time used by the endgame budget. A
+// flow row created without a timestamp falls back to now, which keeps the
+// endgame disabled for the remainder of this run only if no budget is set.
+func flowStartedAt(flow database.Flow) time.Time {
+	if flow.CreatedAt.Valid {
+		return flow.CreatedAt.Time
+	}
+
+	return time.Now()
+}
+
 func buildFlowWorker(
 	ctx context.Context, flow database.Flow, fwc newFlowWorkerCtx, commit func() error,
 ) (FlowWorker, error) {
@@ -313,6 +324,7 @@ func buildFlowWorker(
 		UserID:     fwc.userID,
 		FlowID:     flow.ID,
 		TraceID:    observation.TraceID(),
+		StartedAt:  flowStartedAt(flow),
 		Executor:   executor,
 		Provider:   flowProvider,
 		Publisher:  pub,
@@ -485,6 +497,7 @@ func LoadFlowWorker(ctx context.Context, flow database.Flow, fwc flowWorkerCtx) 
 		UserID:     flow.UserID,
 		FlowID:     flow.ID,
 		TraceID:    observation.TraceID(),
+		StartedAt:  flowStartedAt(flow),
 		Executor:   executor,
 		Provider:   flowProvider,
 		Publisher:  pub,

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"pentagi/pkg/database"
 	obs "pentagi/pkg/observability"
@@ -496,6 +497,11 @@ func (tw *taskWorker) warnUndeliveredSteers(ctx context.Context) {
 func (tw *taskWorker) parallelSubtasksLimit() int {
 	cfg := tw.taskCtx.Config
 	if cfg == nil || !cfg.ParallelSubtasksEnabled {
+		return 1
+	}
+	// Endgame: finish one track at a time instead of opening new parallel
+	// waves that would not complete before the external wall-clock budget.
+	if tw.taskCtx.endgameActive(time.Now()) {
 		return 1
 	}
 	if cfg.ParallelSubtasksMax > 1 {
