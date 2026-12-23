@@ -238,7 +238,7 @@ func TestSubtaskPatch_ApplySubtaskOperations_ProducesThePlanThePatchDescribes(t 
 			name:    "a modify with no field at all is refused",
 			planned: subtaskPatchPlan(1),
 			ops:     []tools.SubtaskOperation{{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1)}},
-			wantErr: "operation 0: modify operation requires at least one field to change (title, description, type, evidence, budget_seconds, depends_on or parallel_group)",
+			wantErr: "operation 0: modify operation requires at least one field to change (title, description, type, evidence, budget_seconds, depends_on, parallel_group or unblocks)",
 		},
 		{
 			// Prod flow 128 sent budget-only modifications: Validate already accepts
@@ -649,6 +649,65 @@ func TestSubtaskPatch_ApplySubtaskOperations_KeepsPlanningMetadata(t *testing.T)
 		assert.Empty(t, got[0].Type)
 		assert.Empty(t, got[0].ParallelGroup)
 	})
+}
+
+func TestSubtaskPatch_ApplySubtaskOperations_CarriesUnblocks(t *testing.T) {
+	planned := []database.Subtask{{
+		ID: 1, Title: "Crack the hash", Description: "recover the password",
+		Type: database.StringToNullString("credential-access"),
+	}}
+
+	t.Run("an add carries unblocks", func(t *testing.T) {
+		got, err := applySubtaskOperations(nil, tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
+			{Op: tools.SubtaskOpAdd, Title: "Crack", Description: "hashcat attack", Type: "credential-access", Unblocks: "root via SSH"},
+		}}, false, 0, subtaskPatchLogger())
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "root via SSH", got[0].Unblocks)
+	})
+
+	t.Run("the none sentinel on an add is stored as unset", func(t *testing.T) {
+		got, err := applySubtaskOperations(nil, tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
+			{Op: tools.SubtaskOpAdd, Title: "Crack", Description: "hashcat attack", Unblocks: tools.SubtaskMetadataNone},
+		}}, false, 0, subtaskPatchLogger())
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Empty(t, got[0].Unblocks)
+	})
+
+	t.Run("a modify sets unblocks", func(t *testing.T) {
+		got, err := applySubtaskOperations(planned, tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
+			{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1), Unblocks: "lateral movement to host B"},
+		}}, false, 0, subtaskPatchLogger())
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "lateral movement to host B", got[0].Unblocks)
+	})
+
+	t.Run("a modify only changing unblocks is accepted", func(t *testing.T) {
+		got, err := applySubtaskOperations(planned, tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
+			{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1), Unblocks: "test a new hypothesis"},
+		}}, false, 0, subtaskPatchLogger())
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "test a new hypothesis", got[0].Unblocks)
+	})
+}
+
+func TestSubtaskPatch_FixSubtaskPatch_PreservesUnblocks(t *testing.T) {
+	planned := subtaskPatchPlan(1)
+	patch := tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
+		{Op: tools.SubtaskOpAdd, Title: "Crack", Description: "hashcat attack", Unblocks: "root via SSH"},
+		{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1), Unblocks: "a new hypothesis"},
+		{Op: tools.SubtaskOpModify, ID: subtaskPatchID(99), Title: "Added", Description: "from unknown id", Unblocks: "blocked track"},
+	}}
+
+	got := fixSubtaskPatch(planned, patch, 0)
+	require.Len(t, got.Operations, 3)
+	assert.Equal(t, "root via SSH", got.Operations[0].Unblocks)
+	assert.Equal(t, "a new hypothesis", got.Operations[1].Unblocks)
+	assert.Equal(t, tools.SubtaskOpAdd, got.Operations[2].Op)
+	assert.Equal(t, "blocked track", got.Operations[2].Unblocks)
 }
 
 func TestSubtaskPatch_ApplySubtaskOperations_ResolvesPredictedNewIDs(t *testing.T) {

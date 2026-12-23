@@ -283,7 +283,7 @@ func TestArgs_SubtaskPatch_NamesTheOperationItRefusesAndWhy(t *testing.T) {
 		{
 			name:    "modify without any change",
 			ops:     []SubtaskOperation{{Op: SubtaskOpModify, ID: &id}},
-			wantErr: "operation 0: modify requires at least one field to change (title, description, type, evidence, budget_seconds, depends_on or parallel_group)",
+			wantErr: "operation 0: modify requires at least one field to change (title, description, type, evidence, budget_seconds, depends_on, parallel_group or unblocks)",
 		},
 		{
 			name: "modify only the planned budget",

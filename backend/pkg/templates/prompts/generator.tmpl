@@ -149,6 +149,7 @@ You may attach optional planning hints to each subtask. They are metadata for th
 - `budget_seconds` — the planned wall-clock allowance for the subtask in seconds (e.g. 600 for 10 minutes). Estimate from the work involved; omit when you cannot estimate.
 - `depends_on` — optional list of prerequisite subtask positions (1-based) in the plan. Omit for a sequential plan. Only mark a subtask independent when it truly shares no state, target partition or credentials with its sibling.
 - `parallel_group` — optional label given to independent subtasks of the same wave so they may run concurrently. Leave empty when unsure; sequential is the safe default.
+- `unblocks` — optional string, set ONLY for a `credential-access` subtask or a cracking task (john, hashcat, hydra, medusa, brute-force, password cracking, crack the hash, hash cracking): name the blocked track this credential unlocks or the new hypothesis it tests. Leave empty for every other subtask; never plan standalone cracking without a concrete dependent step.
 
 ## WORK ORDER AND TOOL DEFAULTS
 
