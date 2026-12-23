@@ -288,6 +288,7 @@ func (t *terminal) ExecCommand(
 		// still showing them here. The wrapped command then writes to a pipe rather than
 		// a TTY, which also keeps TTY-interactive tools (ffuf) well behaved.
 		payload = withTee(command, outputFile)
+		payload = withOutputDirPrefix(payload, outputFile)
 	}
 	cmd := docker.SandboxCommand(payload)
 	if t.taskID != nil {
@@ -371,6 +372,22 @@ func (t *terminal) ExecCommand(
 	}
 
 	return t.getExecResult(ctx, createResp.ID, timeout, false)
+}
+
+// withOutputDirPrefix makes sure the parent directory of a streamed output file
+// exists inside the sandbox before tee opens it. A model often uses
+// /work/results/<name>.log before creating /work/results; tee then failed and the
+// detached job had no pollable output (smoke flow 360).
+func withOutputDirPrefix(payload, outputFile string) string {
+	if outputFile == "" {
+		return payload
+	}
+	dir := filepath.Dir(outputFile)
+	if dir == "" || dir == "." || dir == "/" {
+		return payload
+	}
+
+	return fmt.Sprintf("mkdir -p %s && %s", shellSingleQuote(dir), payload)
 }
 
 // withTee runs command with its stdout and stderr streamed to logPath in addition to

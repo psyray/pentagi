@@ -1240,6 +1240,17 @@ func terminalShortArchive(t *testing.T, name, body string, missing int) []byte {
 	return buf.Bytes()
 }
 
+func TestTerminal_WithOutputDirPrefix(t *testing.T) {
+	body := "exec bash -c 'echo hi'"
+	assert.Equal(t, "mkdir -p '/work/results' && "+body,
+		withOutputDirPrefix(body, "/work/results/scan.log"))
+	assert.Equal(t, "mkdir -p '/work' && "+body,
+		withOutputDirPrefix(body, "/work/scan.log"))
+	assert.Equal(t, body, withOutputDirPrefix(body, "scan.log"))
+	assert.Equal(t, body, withOutputDirPrefix(body, "/scan.log"))
+	assert.Equal(t, body, withOutputDirPrefix(body, ""))
+}
+
 func TestTerminal_ShouldAutoDetach(t *testing.T) {
 	cases := []struct {
 		name    string
