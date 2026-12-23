@@ -23,6 +23,7 @@ const (
 	harnessEventObserverNudge    = "observer_nudge"
 	harnessEventObserverAdvisory = "observer_advisory"
 	harnessEventSubtaskOverrun   = "subtask_overrun"
+	harnessEventDeadEnd          = "dead_end"
 )
 
 // harnessEventSink is the narrow database contract of the harness

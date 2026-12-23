@@ -315,6 +315,18 @@ func (fp *flowProvider) performSubtasksRefiner(
 				logger.WithError(err).Error("invalid subtask patch")
 				return "", fmt.Errorf("invalid subtask patch: %w", err)
 			}
+			// Refuse to silently re-add a subtask that already failed with the same
+			// title and description: that hypothesis was tried. The agent must state
+			// a genuinely new hypothesis or pick another planned track.
+			if fp.db != nil {
+				if all, err := fp.db.GetTaskSubtasks(ctx, taskID); err != nil {
+					logger.WithError(err).Debug("could not load task subtasks for the duplicate failed check")
+				} else if title, dup := findDuplicateFailedAdd(all, subtaskPatch); dup {
+					logger.WithField("duplicate_title", title).
+						Warn("refiner attempted to re-add a failed subtask with the same hypothesis")
+					return "", fmt.Errorf("a subtask already failed with the same title and description (%q): that hypothesis was already tried. State a genuinely new hypothesis (change the title and description) or choose another planned track instead of re-adding it", title)
+				}
+			}
 			logger.WithField("operations_count", len(subtaskPatch.Operations)).Debug("subtask patch validated")
 			return "subtask patch successfully processed", nil
 		},

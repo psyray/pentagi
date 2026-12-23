@@ -289,17 +289,19 @@ func TestProgressWatchdog_PollingIsNotLocalRepeatOrSameTool(t *testing.T) {
 	w.sameToolLimit = 5
 	args := []byte(`{"input":"tail -n 5 /work/results/scan.log"}`)
 
-	for i := 0; i < 20; i++ {
+	// Polling is exempt from local_repeat and same_tool only up to the streak
+	// threshold; within it, the calls still count toward the stall window.
+	for i := 0; i < watchdogMaxPollingStreak; i++ {
 		action := w.observe(tools.TerminalToolName, args, w.anchor.Add(time.Duration(i)*time.Second))
 		require.Equal(t, watchdogContinue, action, "polling call %d must not trigger", i+1)
 	}
-	assert.Equal(t, 20, w.callsSinceContact, "polling still counts toward the stall window")
+	assert.Equal(t, watchdogMaxPollingStreak, w.callsSinceContact, "polling still counts toward the stall window")
 
 	w2 := testWatchdog()
 	w2.stallCalls = 1000
 	w2.sameToolLimit = 5
 	pidArgs := []byte(`{"input":"ps aux | grep ffuf | grep -v grep"}`)
-	for i := 0; i < 20; i++ {
+	for i := 0; i < watchdogMaxPollingStreak; i++ {
 		assert.Equal(t, watchdogContinue, w2.observe(tools.TerminalToolName, pidArgs, w2.anchor))
 	}
 }

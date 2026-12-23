@@ -399,6 +399,7 @@ func (fp *flowProvider) performAgentChain(
 		decision := closureDet.evaluate()
 		abortForced := decision == closureAbort
 		closureForced := decision == closureForce
+		deadEndForced := watchdog != nil && watchdog.consumeDeadEndPending()
 		budgetForced := false
 		if ledger != nil {
 			budgetForced = ledger.Expired()
@@ -406,7 +407,7 @@ func (fp *flowProvider) performAgentChain(
 			budgetForced = !budgetDeadline.IsZero() && time.Now().After(budgetDeadline)
 		}
 		var result *callResult
-		if abortForced || budgetForced || closureForced || iteration >= maxCallsLimit-maxAgentShutdownIterations {
+		if abortForced || budgetForced || deadEndForced || closureForced || iteration >= maxCallsLimit-maxAgentShutdownIterations {
 			if abortForced {
 				logger.WithFields(logrus.Fields{
 					"iteration":     iteration,
@@ -441,6 +442,28 @@ func (fp *flowProvider) performAgentChain(
 				result = &callResult{
 					content: "I can’t continue this multi-turn chain because I’ve reached the planned time budget for this subtask. " +
 						"Summarize what was accomplished and close the subtask now.",
+				}
+			} else if deadEndForced {
+				logger.WithFields(logrus.Fields{
+					"iteration":   iteration,
+					"calls_total": watchdog.callsTotal,
+					"nudges":      watchdog.nudges,
+					"advisories":  watchdog.advisories,
+					"extensions":  watchdog.extensions,
+					"reason":      watchdog.lastTriggerReason,
+				}).Warn("progress watchdog declared a dead end, invoking reflector for a graceful blocked closure")
+				recordForced("dead_end", map[string]any{
+					"iteration":   iteration,
+					"calls_total": watchdog.callsTotal,
+					"nudges":      watchdog.nudges,
+					"advisories":  watchdog.advisories,
+					"extensions":  watchdog.extensions,
+					"reason":      watchdog.lastTriggerReason,
+				})
+
+				result = &callResult{
+					content: "The progress watchdog has declared a dead end: no progress after the nudge and advisory budget. " +
+						"Stop now, preserve the evidence, and close this subtask as blocked, stating the dead end in one sentence.",
 				}
 			} else {
 				if closureForced {
@@ -866,20 +889,52 @@ func (fp *flowProvider) execToolCall(
 					logger.WithError(err).Warn("progress watchdog adviser unavailable")
 				} else {
 					fp.observeClosureVerdict(ctx, closureDet, taskID, subtaskID, chainID, string(optAgentType), "watchdog", advice)
+					verdict := parseAdviserVerdict(advice)
+					extended := false
+					if verdict == adviserVerdictPlan || verdict == adviserVerdictExec {
+						extended = watchdog.grantExtension()
+						if extended {
+							logger.WithField("extensions", watchdog.extensions).
+								Info("progress watchdog adviser verdict grants a bounded extension")
+						}
+					}
 					response = formatEnhancedToolResponse(response, advice)
 					logger.WithFields(logrus.Fields{
 						"advisories":    watchdog.advisories,
 						"abort_signals": closureDet.abortSignals,
-						"verdict":       parseAdviserVerdict(advice),
+						"verdict":       verdict,
+						"extension":     extended,
+						"extensions":    watchdog.extensions,
 					}).Warn("progress watchdog adviser consulted")
 					fp.recordHarnessEvent(ctx, taskID, subtaskID, chainID, string(optAgentType), harnessEventObserverAdvisory, map[string]any{
 						"advisories":  watchdog.advisories,
 						"calls_total": watchdog.callsTotal,
 						"reason":      watchdog.lastTriggerReason,
-						"verdict":     adviserVerdictName(parseAdviserVerdict(advice)),
+						"verdict":     adviserVerdictName(verdict),
+						"extension":   extended,
+						"extensions":  watchdog.extensions,
 					})
 				}
 			}
+		case watchdogDeadEnd:
+			response = formatWatchdogResponse(response, watchdog.deadEndMessage())
+			watchdog.markDeadEndPending()
+			logger.WithFields(logrus.Fields{
+				"calls_total": watchdog.callsTotal,
+				"nudges":      watchdog.nudges,
+				"advisories":  watchdog.advisories,
+				"extensions":  watchdog.extensions,
+				"reason":      watchdog.lastTriggerReason,
+			}).Warn("progress watchdog declared a dead end, the subtask chain will close gracefully")
+			fp.recordHarnessEvent(ctx, taskID, subtaskID, chainID, string(optAgentType), harnessEventDeadEnd, map[string]any{
+				"calls_total":  watchdog.callsTotal,
+				"nudges":       watchdog.nudges,
+				"advisories":   watchdog.advisories,
+				"extensions":   watchdog.extensions,
+				"reason":       watchdog.lastTriggerReason,
+				"subtask_type": watchdog.subtaskType,
+				"title":        watchdog.title,
+			})
 		}
 	}
 
