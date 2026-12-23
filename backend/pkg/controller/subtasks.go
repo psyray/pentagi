@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 
 	"pentagi/pkg/database"
@@ -91,6 +92,7 @@ func (stc *subtaskController) GenerateSubtasks(ctx context.Context) error {
 
 	// TODO: change it to insert subtasks in transaction
 	plan = stc.withinCeiling(ctx, plan, 0)
+	assignAutoParallelGroups(plan)
 	createdIDs := make([]int64, len(plan))
 	for i, info := range plan {
 		created, err := stc.taskCtx.DB.CreateSubtask(ctx, database.CreateSubtaskParams{
@@ -208,6 +210,7 @@ func (stc *subtaskController) RefineSubtasks(ctx context.Context) error {
 	}
 
 	plan = stc.withinCeilingPatches(ctx, plan, len(subtasks)-len(subtaskIDs))
+	assignAutoParallelGroupsPatches(plan)
 
 	kept := make(map[int64]bool, len(plan))
 	for _, info := range plan {
@@ -377,6 +380,67 @@ func remapDependsOn(
 	return out
 }
 
+// autoParallelGroup is the label assigned to independent subtasks planned
+// without an explicit parallel_group. Without it, selectReadySubtasks runs them
+// one at a time even though nothing orders them, starving the worker slots.
+const autoParallelGroup = "auto-parallel"
+
+// isAutoParallelEligible reports whether a subtask type may share the auto
+// parallel group. Setup and coding mutate the shared workspace and reporting
+// narrates the whole task, so they stay sequential.
+func isAutoParallelEligible(subtaskType string) bool {
+	switch strings.ToLower(strings.TrimSpace(subtaskType)) {
+	case "setup", "coding", "reporting":
+		return false
+	default:
+		return true
+	}
+}
+
+// assignAutoParallelGroups groups the independent subtasks of a generated plan
+// that carry neither a dependency nor an explicit parallel group. A plan with
+// fewer than two such subtasks is left untouched.
+func assignAutoParallelGroups(plan []tools.SubtaskInfo) {
+	candidates := make([]int, 0, len(plan))
+	for i := range plan {
+		if len(plan[i].DependsOn) > 0 || plan[i].ParallelGroup != "" {
+			continue
+		}
+		if !isAutoParallelEligible(plan[i].Type) {
+			continue
+		}
+		candidates = append(candidates, i)
+	}
+	if len(candidates) < 2 {
+		return
+	}
+	for _, i := range candidates {
+		plan[i].ParallelGroup = autoParallelGroup
+	}
+}
+
+// assignAutoParallelGroupsPatches is the refinement counterpart: it groups the
+// independent planned subtasks of the refined plan (existing or freshly added)
+// that still have no dependency and no parallel group.
+func assignAutoParallelGroupsPatches(plan []tools.SubtaskInfoPatch) {
+	candidates := make([]int, 0, len(plan))
+	for i := range plan {
+		if len(plan[i].DependsOn) > 0 || plan[i].ParallelGroup != "" {
+			continue
+		}
+		if !isAutoParallelEligible(plan[i].Type) {
+			continue
+		}
+		candidates = append(candidates, i)
+	}
+	if len(candidates) < 2 {
+		return
+	}
+	for _, i := range candidates {
+		plan[i].ParallelGroup = autoParallelGroup
+	}
+}
+
 func isPlannedSubtask(status database.SubtaskStatus) bool {
 	return status == database.SubtaskStatusCreated || status == database.SubtaskStatusWaiting
 }
@@ -384,9 +448,11 @@ func isPlannedSubtask(status database.SubtaskStatus) bool {
 // selectReadySubtasks picks the next runnable batch. A subtask whose depends_on
 // are all finished or failed is ready. A ready subtask without a parallel_group
 // runs alone (sequential default); ready subtasks sharing the same non-empty
-// parallel_group may run together, bounded by limit. When no subtask is ready
-// because of an unresolved dependency, the first planned subtask is returned
-// as a fail-safe so the task cannot deadlock.
+// parallel_group may run together, bounded by limit. Ready parallel groups are
+// preferred over a sequential subtask even when the sequential one appears
+// earlier in the plan, so a parallel group is never starved behind a serial
+// task. When no subtask is ready because of an unresolved dependency, the first
+// planned subtask is returned as a fail-safe so the task cannot deadlock.
 func selectReadySubtasks(subtasks []database.Subtask, limit int) []database.Subtask {
 	if limit < 1 {
 		limit = 1
@@ -407,7 +473,7 @@ func selectReadySubtasks(subtasks []database.Subtask, limit int) []database.Subt
 		return true
 	}
 
-	var first, fallback *database.Subtask
+	var fallback, firstReady, firstSequential *database.Subtask
 	for i := range subtasks {
 		if !isPlannedSubtask(subtasks[i].Status) {
 			continue
@@ -415,23 +481,29 @@ func selectReadySubtasks(subtasks []database.Subtask, limit int) []database.Subt
 		if fallback == nil {
 			fallback = &subtasks[i]
 		}
-		if depsReady(subtasks[i]) {
-			first = &subtasks[i]
+		if !depsReady(subtasks[i]) {
+			continue
+		}
+		if subtasks[i].ParallelGroup.Valid && subtasks[i].ParallelGroup.String != "" {
+			firstReady = &subtasks[i]
 			break
 		}
+		if firstSequential == nil {
+			firstSequential = &subtasks[i]
+		}
 	}
-	if first == nil {
+	if firstReady == nil {
+		if firstSequential != nil {
+			return []database.Subtask{*firstSequential}
+		}
 		if fallback == nil {
 			return nil
 		}
 
 		return []database.Subtask{*fallback}
 	}
-	if !first.ParallelGroup.Valid || first.ParallelGroup.String == "" {
-		return []database.Subtask{*first}
-	}
 
-	group := first.ParallelGroup.String
+	group := firstReady.ParallelGroup.String
 	chosen := make([]database.Subtask, 0, limit)
 	picked := make(map[int64]bool, limit)
 	for _, st := range subtasks {
