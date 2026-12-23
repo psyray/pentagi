@@ -2178,47 +2178,107 @@ func (fp *flowProvider) subtaskObserver(key string, build func() *progressWatchd
 	return observer
 }
 
-// newProgressWatchdog loads the subtask and task texts, extracts the declared
-// targets and returns the persistent observer of the subtask. Every failure is
-// fail-open: the chain runs exactly as before. Setup, coding and reporting
-// subtasks (or plans with no target) are also observed, using artifact/output
-// progress instead of target contact.
+// agentTargetCapable reports whether an agent type has terminal or browser
+// access and can therefore meaningfully contact a declared target. Limited
+// agents (searcher, generator, refiner, adviser, enricher, reporter, reflector,
+// simple and friends) never probe a target: watching them for target contact
+// only produces false nudges inside their 20-call chain cap.
+func agentTargetCapable(agentType pconfig.ProviderOptionsType) bool {
+	switch agentType {
+	case pconfig.OptionsTypePrimaryAgent, pconfig.OptionsTypePentester,
+		pconfig.OptionsTypeCoder, pconfig.OptionsTypeInstaller:
+		return true
+	default:
+		return false
+	}
+}
+
+// watchdogTargets extracts the declared targets from the subtask texts, the
+// parent task input and the flow input.
+func (fp *flowProvider) watchdogTargets(ctx context.Context, taskID *int64, subtask database.Subtask) []string {
+	texts := []string{subtask.Title, subtask.Description}
+	if taskID != nil {
+		if task, err := fp.db.GetTask(ctx, *taskID); err == nil {
+			texts = append(texts, task.Input)
+		}
+	}
+	texts = append(texts, fp.flowInput)
+
+	return extractTargets(texts...)
+}
+
+// newProgressWatchdog keeps the historical signature for callers and tests: it
+// builds a target-capable observer (pentester semantics). Performer chains call
+// newProgressWatchdogForAgent with their actual agent type.
 func (fp *flowProvider) newProgressWatchdog(ctx context.Context, taskID, subtaskID *int64) *progressWatchdog {
+	return fp.newProgressWatchdogForAgent(ctx, pconfig.OptionsTypePentester, taskID, subtaskID)
+}
+
+// newProgressWatchdogForAgent loads the subtask and task texts, extracts the
+// declared targets and returns the persistent observer of the subtask. Every
+// failure is fail-open: the chain runs exactly as before. Setup, coding and
+// reporting subtasks (or plans with no target) are also observed, using
+// artifact/output progress instead of target contact.
+//
+// The target-contact watchdog is disabled for agents that cannot contact a
+// target (limited chains such as searcher, generator or refiner) when the
+// subtask expects one: their chain cap cannot reach a target probe and the
+// nudge would be noise. Non-target subtasks keep the artifact/output observer
+// for every agent. A skipped chain does not register an observer, so a later
+// target-capable chain of the same subtask still builds it.
+func (fp *flowProvider) newProgressWatchdogForAgent(
+	ctx context.Context,
+	agentType pconfig.ProviderOptionsType,
+	taskID, subtaskID *int64,
+) *progressWatchdog {
 	if !fp.progressWatchdogEnabled || subtaskID == nil || fp.db == nil {
 		return nil
 	}
 
-	return fp.subtaskObserver(progressObserverKey(*subtaskID), func() *progressWatchdog {
-		subtask, err := fp.db.GetSubtask(ctx, *subtaskID)
-		if err != nil {
-			logrus.WithContext(ctx).WithError(err).Debug("progress watchdog disabled: subtask unavailable")
+	key := progressObserverKey(*subtaskID)
 
+	fp.observerMx.Lock()
+	existing := fp.observers[key]
+	fp.observerMx.Unlock()
+	if existing != nil {
+		if !agentTargetCapable(agentType) && existing.expectsTarget() {
 			return nil
 		}
 
-		subtaskType := ""
-		if subtask.Type.Valid {
-			subtaskType = subtask.Type.String
-		}
+		return existing
+	}
 
-		texts := []string{subtask.Title, subtask.Description}
-		if taskID != nil {
-			if task, err := fp.db.GetTask(ctx, *taskID); err == nil {
-				texts = append(texts, task.Input)
-			}
-		}
-		texts = append(texts, fp.flowInput)
+	subtask, err := fp.db.GetSubtask(ctx, *subtaskID)
+	if err != nil {
+		logrus.WithContext(ctx).WithError(err).Debug("progress watchdog disabled: subtask unavailable")
 
-		targets := extractTargets(texts...)
+		return nil
+	}
 
+	subtaskType := ""
+	if subtask.Type.Valid {
+		subtaskType = subtask.Type.String
+	}
+	targets := fp.watchdogTargets(ctx, taskID, subtask)
+	if !agentTargetCapable(agentType) && subtaskExpectsTarget(subtaskType, targets) {
+		logrus.WithContext(ctx).WithFields(logrus.Fields{
+			"subtask_id":   *subtaskID,
+			"subtask_type": subtaskType,
+			"agent_type":   agentType,
+		}).Debug("progress watchdog skipped for a non-target-capable agent on a target subtask")
+
+		return nil
+	}
+
+	return fp.subtaskObserver(key, func() *progressWatchdog {
 		budgetSeconds := 0
 		if subtask.BudgetSeconds.Valid {
 			budgetSeconds = int(subtask.BudgetSeconds.Int32)
 		}
+		// The budget window starts at the first observation, not at
+		// subtask.CreatedAt: a queued subtask (created long before its first
+		// chain) must not fire the budget trigger on its very first call.
 		anchor := time.Now()
-		if subtask.CreatedAt.Valid {
-			anchor = subtask.CreatedAt.Time
-		}
 		repeatLimit := fp.progressLocalRepeatLimit
 		if repeatLimit <= 0 {
 			repeatLimit = 12

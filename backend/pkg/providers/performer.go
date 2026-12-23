@@ -285,7 +285,7 @@ func (fp *flowProvider) performAgentChain(
 	closureDet.restoreState(fp.loadClosureState(closureKey))
 	closureDet.onChange = func(state closureState) { fp.saveClosureState(closureKey, state) }
 
-	watchdog := fp.newProgressWatchdog(ctx, taskID, subtaskID)
+	watchdog := fp.newProgressWatchdogForAgent(ctx, optAgentType, taskID, subtaskID)
 	if watchdog != nil {
 		// The observer is shared per subtask; the call cap is per chain, and a
 		// nested chain restores its parent's cap when it returns.
@@ -303,6 +303,11 @@ func (fp *flowProvider) performAgentChain(
 	// enforcement allowlist, and reported once as a metric (never a hard cut).
 	plannedOverrunSeconds := fp.plannedSubtaskBudgetSeconds(ctx, subtaskID)
 	fp.observeSubtaskOverrun(ctx, taskID, subtaskID, chainID, string(optAgentType), plannedOverrunSeconds)
+	// Also evaluate the overrun when the chain returns (barrier, error or
+	// completion) so wall clock accumulated inside the last iteration is seen.
+	defer func() {
+		fp.observeSubtaskOverrun(ctx, taskID, subtaskID, chainID, string(optAgentType), plannedOverrunSeconds)
+	}()
 
 	forcedRecorded := map[string]bool{}
 	recordForced := func(reason string, detail map[string]any) {
