@@ -365,9 +365,10 @@ type FlowToolsExecutor interface {
 	// BackgroundJobsSummary lists the flow's detached long-running jobs for the
 	// refiner prompt.
 	BackgroundJobsSummary() string
-	// CollectBackgroundJobReports returns each finished job once so the provider
-	// can inject its output into the agent chain a posteriori.
-	CollectBackgroundJobReports() []BackgroundJobReport
+	// CollectBackgroundJobReports returns each finished job owned by the
+	// requester once so the provider can inject its output into the agent chain
+	// a posteriori. Jobs of other tasks/subtasks stay pending for their owner.
+	CollectBackgroundJobReports(taskID, subtaskID *int64) []BackgroundJobReport
 
 	Prepare(ctx context.Context) error
 	Release(ctx context.Context) error
@@ -506,14 +507,14 @@ func (fte *flowToolsExecutor) BackgroundJobsSummary() string {
 	return fte.backgroundJobs.Summary()
 }
 
-// CollectBackgroundJobReports drains the finished jobs that were not injected
-// yet, so each result reaches the agent chain exactly once.
-func (fte *flowToolsExecutor) CollectBackgroundJobReports() []BackgroundJobReport {
+// CollectBackgroundJobReports drains the finished jobs owned by the requester
+// that were not injected yet, so each result reaches its agent chain exactly once.
+func (fte *flowToolsExecutor) CollectBackgroundJobReports(taskID, subtaskID *int64) []BackgroundJobReport {
 	if fte == nil || fte.backgroundJobs == nil {
 		return nil
 	}
 
-	return fte.backgroundJobs.CollectReports()
+	return fte.backgroundJobs.CollectReports(taskID, subtaskID)
 }
 
 // activeSkillStore is the store the tools and the legacy aliases may read. A

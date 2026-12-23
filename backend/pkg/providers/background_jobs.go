@@ -67,13 +67,14 @@ func (fp *flowProvider) backgroundJobsSummary() string {
 	return fp.executor.BackgroundJobsSummary()
 }
 
-// collectBackgroundJobReports drains the finished background jobs. Nil-safe.
-func (fp *flowProvider) collectBackgroundJobReports() []tools.BackgroundJobReport {
+// collectBackgroundJobReports drains the finished background jobs owned by the
+// requester. Nil-safe.
+func (fp *flowProvider) collectBackgroundJobReports(taskID, subtaskID *int64) []tools.BackgroundJobReport {
 	if fp == nil || fp.executor == nil {
 		return nil
 	}
 
-	return fp.executor.CollectBackgroundJobReports()
+	return fp.executor.CollectBackgroundJobReports(taskID, subtaskID)
 }
 
 // backgroundJobReportMessage renders a finished job as the human message the
@@ -98,9 +99,10 @@ func backgroundJobReportMessage(report tools.BackgroundJobReport) string {
 }
 
 // backgroundJobDoneDetail is the harness event payload of a finished job. The
-// command and the tail are truncated so the event row stays small.
+// command and the tail are truncated so the event row stays small, and the
+// task/subtask identity of the job owner travels with it.
 func backgroundJobDoneDetail(report tools.BackgroundJobReport) map[string]any {
-	return map[string]any{
+	detail := map[string]any{
 		"id":          report.ID,
 		"kind":        report.Kind,
 		"succeeded":   report.Succeeded,
@@ -109,6 +111,14 @@ func backgroundJobDoneDetail(report tools.BackgroundJobReport) map[string]any {
 		"command":     backgroundJobTruncate(report.Command, backgroundJobDetailCommandLimit),
 		"tail":        backgroundJobTruncate(report.TailOutput, backgroundJobDetailTailLimit),
 	}
+	if report.TaskID != nil {
+		detail["task_id"] = *report.TaskID
+	}
+	if report.SubtaskID != nil {
+		detail["subtask_id"] = *report.SubtaskID
+	}
+
+	return detail
 }
 
 // backgroundJobTruncate keeps the beginning of s up to limit runes.

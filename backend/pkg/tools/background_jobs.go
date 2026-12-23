@@ -2,7 +2,8 @@ package tools
 
 import (
 	"fmt"
-	"regexp"
+	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,9 +36,58 @@ const (
 	backgroundJobOutputDir = "/work/jobs"
 )
 
-// crackingToolPattern matches a cracking tool used as a command token, the same
-// way longRunningToolPattern avoids detaching a wrapper such as `cat john.log`.
-var crackingToolPattern = regexp.MustCompile(`(?i)(?:^|[\s;&|(/])(john|hashcat|hydra|medusa)(?:[\s;&|)]|$)`)
+// longRunningTools is the set of scan and cracking tools that routinely run for
+// minutes. A command is only considered long-running when one of them is the
+// executable of a simple shell segment, not when the name merely appears as an
+// argument (echo, grep, ps, cat, ...).
+var longRunningTools = map[string]struct{}{
+	"nmap": {}, "ffuf": {}, "gobuster": {}, "feroxbuster": {}, "dirb": {},
+	"dirsearch": {}, "wfuzz": {}, "nikto": {}, "masscan": {}, "hydra": {},
+	"medusa": {}, "sqlmap": {}, "nuclei": {}, "john": {}, "hashcat": {},
+}
+
+// crackingTools is the subset used to label a tracked job as cracking.
+var crackingTools = map[string]struct{}{
+	"john": {}, "hashcat": {}, "hydra": {}, "medusa": {},
+}
+
+// nonInvokingExecutables are commands that print or inspect a name instead of
+// running it; their arguments are never treated as an invocation.
+var nonInvokingExecutables = map[string]struct{}{
+	"echo": {}, "printf": {}, "grep": {}, "egrep": {}, "pgrep": {}, "ps": {},
+	"cat": {}, "tail": {}, "head": {}, "ls": {}, "find": {}, "sed": {},
+	"awk": {}, "wc": {}, "sort": {}, "sleep": {}, "true": {}, "false": {},
+	"test": {},
+}
+
+var (
+	sudoOptionsWithValue = map[string]bool{
+		"-u": true, "--user": true, "-g": true, "--group": true,
+		"-h": true, "--host": true, "-p": true, "--prompt": true,
+		"-C": true, "--close-from": true, "-r": true, "--role": true,
+		"-t": true, "--type": true, "-T": true, "--command-timeout": true,
+		"-U": true, "--other-user": true, "-R": true, "--chroot": true,
+		"-D": true, "--chdir": true,
+	}
+	envOptionsWithValue = map[string]bool{
+		"-u": true, "--unset": true, "-C": true, "--chdir": true,
+		"-S": true, "--split-string": true,
+	}
+	stdbufOptionsWithValue = map[string]bool{
+		"-i": true, "--input": true, "-o": true, "--output": true,
+		"-e": true, "--error": true,
+	}
+	commandOptionsWithValue = map[string]bool{}
+)
+
+// shellInvocation is one simple command parsed out of a shell line: the
+// executable that would actually run and, when wrapped in `timeout`, its inner
+// duration bound.
+type shellInvocation struct {
+	executable      string
+	innerTimeout    time.Duration
+	hasInnerTimeout bool
+}
 
 // BackgroundJob is one long-running command detached by the terminal tool. Its
 // fields are a snapshot: the registry owns the live entry.
@@ -58,7 +108,9 @@ type BackgroundJob struct {
 }
 
 // BackgroundJobReport is the result of a finished job, handed to the provider
-// once so it can inject the output into the agent chain a posteriori.
+// once so it can inject the output into the agent chain a posteriori. TaskID
+// and SubtaskID carry the owner identity so the report reaches only the chain
+// that started the job.
 type BackgroundJobReport struct {
 	ID         string
 	Kind       BackgroundJobKind
@@ -67,6 +119,8 @@ type BackgroundJobReport struct {
 	Duration   time.Duration
 	Succeeded  bool
 	TailOutput string
+	TaskID     *int64
+	SubtaskID  *int64
 }
 
 // backgroundJobs is the flow-scoped registry of detached long-running jobs. One
@@ -83,13 +137,374 @@ func newBackgroundJobs() *backgroundJobs {
 }
 
 // classifyBackgroundJobKind labels cracking tools separately from scans. It
-// only affects the summary and the harness events.
+// only affects the summary and the harness events, and it requires a real
+// invocation of a cracking tool rather than its name inside an argument.
 func classifyBackgroundJobKind(command string) BackgroundJobKind {
-	if crackingToolPattern.MatchString(command) {
+	if invokesCrackingTool(command) {
 		return BackgroundJobKindCracking
 	}
 
 	return BackgroundJobKindScan
+}
+
+// invokesLongRunningTool reports whether command actually invokes one of the
+// long-running scan or cracking tools, as opposed to naming one inside an
+// argument (echo, grep, pgrep, ps, cat, ...). Quotes are stripped first so a
+// probe such as `echo "=== hydra still running? ==="` never matches.
+func invokesLongRunningTool(command string) bool {
+	for _, inv := range parseShellInvocations(command) {
+		if _, ok := longRunningTools[inv.executable]; ok {
+			return true
+		}
+	}
+
+	return false
+}
+
+// invokesCrackingTool reports whether command actually invokes a cracking tool.
+func invokesCrackingTool(command string) bool {
+	for _, inv := range parseShellInvocations(command) {
+		if _, ok := crackingTools[inv.executable]; ok {
+			return true
+		}
+	}
+
+	return false
+}
+
+// longRunningInnerTimeout returns the tightest inner `timeout` bound of the
+// long-running invocations in command. bounded is false when there is none or
+// when at least one long-running invocation has no inner timeout, so the outer
+// timeout applies.
+func longRunningInnerTimeout(command string) (time.Duration, bool) {
+	var bound time.Duration
+	bounded := false
+	for _, inv := range parseShellInvocations(command) {
+		if _, ok := longRunningTools[inv.executable]; !ok {
+			continue
+		}
+		if !inv.hasInnerTimeout {
+			return 0, false
+		}
+		if !bounded || inv.innerTimeout > bound {
+			bound = inv.innerTimeout
+		}
+		bounded = true
+	}
+
+	return bound, bounded
+}
+
+// parseShellInvocations splits a shell command into simple segments on the
+// control operators (`;`, `&&`, `||`, `|`, newlines, parentheses), strips
+// quoted strings and skips leading env assignments and wrappers so only the
+// executable of each segment is reported.
+func parseShellInvocations(command string) []shellInvocation {
+	var invocations []shellInvocation
+	for _, segment := range splitShellSegments(command) {
+		if inv, ok := parseShellSegment(segment); ok {
+			invocations = append(invocations, inv)
+		}
+	}
+
+	return invocations
+}
+
+// splitShellSegments drops quoted content and cuts the command at the control
+// operators. A separator inside a quoted argument therefore never splits.
+func splitShellSegments(command string) []string {
+	stripped := stripShellQuotes(command)
+	var segments []string
+	var b strings.Builder
+	flush := func() {
+		if s := strings.TrimSpace(b.String()); s != "" {
+			segments = append(segments, s)
+		}
+		b.Reset()
+	}
+	for i := 0; i < len(stripped); i++ {
+		switch stripped[i] {
+		case ';', '|', '&', '\n', '\r', '(', ')':
+			flush()
+		default:
+			b.WriteByte(stripped[i])
+		}
+	}
+	flush()
+
+	return segments
+}
+
+// stripShellQuotes removes single- and double-quoted strings (and backslash
+// escapes) so their contents cannot look like executable tokens.
+func stripShellQuotes(command string) string {
+	var b strings.Builder
+	b.Grow(len(command))
+	var quote byte
+	escaped := false
+	for i := 0; i < len(command); i++ {
+		c := command[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if quote != 0 {
+			if quote == '"' && c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case '\\':
+			escaped = true
+		default:
+			b.WriteByte(c)
+		}
+	}
+
+	return b.String()
+}
+
+// parseShellSegment resolves one simple segment to its executable, skipping
+// leading shell keywords, env assignments and wrappers. It reports the inner
+// timeout when the executable is wrapped in `timeout`.
+func parseShellSegment(segment string) (shellInvocation, bool) {
+	tokens := strings.Fields(segment)
+	inv := shellInvocation{}
+	i := 0
+	for i < len(tokens) {
+		tok := tokens[i]
+		if isShellPrefixToken(tok) {
+			i++
+			continue
+		}
+		if isShellEnvAssignment(tok) {
+			i++
+			continue
+		}
+
+		switch strings.ToLower(path.Base(tok)) {
+		case "sudo":
+			i = skipShellOptions(tokens, i+1, sudoOptionsWithValue)
+			continue
+		case "env":
+			i++
+			for i < len(tokens) {
+				next := tokens[i]
+				if next == "--" {
+					i++
+					break
+				}
+				if isShellEnvAssignment(next) {
+					i++
+					continue
+				}
+				if strings.HasPrefix(next, "-") && next != "-" {
+					name, _, hasValue := strings.Cut(next, "=")
+					i++
+					if !hasValue && envOptionsWithValue[name] && i < len(tokens) {
+						i++
+					}
+					continue
+				}
+				break
+			}
+			continue
+		case "nice":
+			i = skipNiceOptions(tokens, i+1)
+			continue
+		case "timeout":
+			next, duration, ok := parseTimeoutPrefix(tokens, i+1)
+			if !ok {
+				return shellInvocation{}, false
+			}
+			if inv.hasInnerTimeout {
+				inv.innerTimeout = min(inv.innerTimeout, duration)
+			} else {
+				inv.innerTimeout = duration
+				inv.hasInnerTimeout = true
+			}
+			i = next
+			continue
+		case "stdbuf":
+			i = skipShellOptions(tokens, i+1, stdbufOptionsWithValue)
+			continue
+		case "command":
+			if i+1 < len(tokens) && (tokens[i+1] == "-v" || tokens[i+1] == "-V") {
+				// `command -v hydra` only tests existence, it does not invoke it.
+				return shellInvocation{}, false
+			}
+			i = skipShellOptions(tokens, i+1, commandOptionsWithValue)
+			continue
+		}
+
+		break
+	}
+
+	if i >= len(tokens) {
+		return shellInvocation{}, false
+	}
+
+	exe := strings.ToLower(path.Base(tokens[i]))
+	if _, ok := nonInvokingExecutables[exe]; ok {
+		return shellInvocation{}, false
+	}
+	inv.executable = exe
+
+	return inv, true
+}
+
+// isShellPrefixToken lists the shell punctuation and reserved words that can
+// precede the executable of a segment without being one themselves.
+func isShellPrefixToken(tok string) bool {
+	switch tok {
+	case "{", "}", "!", "(", ")":
+		return true
+	}
+	switch strings.ToLower(tok) {
+	case "if", "then", "else", "elif", "do", "while", "until", "time":
+		return true
+	}
+
+	return false
+}
+
+// isShellEnvAssignment reports whether tok is a NAME=value prefix assignment.
+func isShellEnvAssignment(tok string) bool {
+	key, _, ok := strings.Cut(tok, "=")
+	if !ok || key == "" {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		letter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+		if i == 0 {
+			if !letter {
+				return false
+			}
+			continue
+		}
+		if !letter && (c < '0' || c > '9') {
+			return false
+		}
+	}
+
+	return true
+}
+
+// skipShellOptions advances past the leading options of a wrapper, consuming
+// the value of the options that require one.
+func skipShellOptions(tokens []string, i int, optionsWithValue map[string]bool) int {
+	for i < len(tokens) {
+		tok := tokens[i]
+		if tok == "--" {
+			return i + 1
+		}
+		if !strings.HasPrefix(tok, "-") || tok == "-" {
+			return i
+		}
+		i++
+		name, _, hasValue := strings.Cut(tok, "=")
+		if !hasValue && optionsWithValue[name] && i < len(tokens) {
+			i++
+		}
+	}
+
+	return i
+}
+
+// skipNiceOptions advances past `nice`'s options, including the `-n N` and
+// `--adjustment=N` forms.
+func skipNiceOptions(tokens []string, i int) int {
+	for i < len(tokens) {
+		tok := tokens[i]
+		if tok == "--" {
+			return i + 1
+		}
+		if !strings.HasPrefix(tok, "-") || tok == "-" {
+			return i
+		}
+		i++
+		name, _, hasValue := strings.Cut(tok, "=")
+		if !hasValue && (name == "-n" || name == "--adjustment") && i < len(tokens) {
+			i++
+		}
+	}
+
+	return i
+}
+
+// parseTimeoutPrefix skips `timeout`'s options and parses its duration. It
+// returns the index of the wrapped command, the duration and whether the
+// prefix was well formed.
+func parseTimeoutPrefix(tokens []string, i int) (int, time.Duration, bool) {
+	for i < len(tokens) {
+		tok := tokens[i]
+		if tok == "--" {
+			i++
+			break
+		}
+		if !strings.HasPrefix(tok, "-") || tok == "-" {
+			break
+		}
+		i++
+		name, _, hasValue := strings.Cut(tok, "=")
+		if hasValue {
+			continue
+		}
+		switch name {
+		case "-s", "--signal", "-k", "--kill-after":
+			if i < len(tokens) {
+				i++
+			}
+		}
+	}
+	if i >= len(tokens) {
+		return i, 0, false
+	}
+	duration, ok := parseTimeoutDuration(tokens[i])
+	if !ok {
+		return i, 0, false
+	}
+
+	return i + 1, duration, true
+}
+
+// parseTimeoutDuration parses the GNU timeout DURATION forms the agent uses,
+// such as `90`, `300`, `5m` or `1h`.
+func parseTimeoutDuration(token string) (time.Duration, bool) {
+	if token == "" {
+		return 0, false
+	}
+	unit := time.Second
+	switch token[len(token)-1] {
+	case 's':
+		token = token[:len(token)-1]
+	case 'm':
+		unit = time.Minute
+		token = token[:len(token)-1]
+	case 'h':
+		unit = time.Hour
+		token = token[:len(token)-1]
+	case 'd':
+		unit = 24 * time.Hour
+		token = token[:len(token)-1]
+	}
+	if token == "" {
+		return 0, false
+	}
+	value, err := strconv.ParseFloat(token, 64)
+	if err != nil || value < 0 {
+		return 0, false
+	}
+
+	return time.Duration(value * float64(unit)), true
 }
 
 // backgroundJobDefaultOutputPath names the file a tracked job streams its
@@ -107,7 +522,7 @@ func backgroundJobCommand(command string, ttl time.Duration) string {
 		seconds = 1
 	}
 
-	return fmt.Sprintf("timeout %ds nice -n 10 bash -c %s", seconds, shellSingleQuote(command))
+	return fmt.Sprintf("timeout %ds nice -n 10 bash -o pipefail -c %s", seconds, shellSingleQuote(command))
 }
 
 // Start registers a detached long-running command and returns a snapshot of the
@@ -185,15 +600,20 @@ func (j *backgroundJobs) Finish(id, output string, succeeded bool, now time.Time
 	}
 }
 
-// CollectReports returns the finished jobs that were not reported yet and marks
-// them reported, so each result is injected into the agent chain exactly once.
-func (j *backgroundJobs) CollectReports() []BackgroundJobReport {
+// CollectReports returns the finished jobs owned by the requester that were not
+// reported yet and marks them reported, so each result is injected into the
+// owning agent chain exactly once. A job owned by another task/subtask stays
+// pending for its owner (nil matches only nil).
+func (j *backgroundJobs) CollectReports(taskID, subtaskID *int64) []BackgroundJobReport {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 
 	var reports []BackgroundJobReport
 	for _, job := range j.jobs {
 		if !job.Finished || job.Reported {
+			continue
+		}
+		if !sameBackgroundJobOwner(job.TaskID, taskID) || !sameBackgroundJobOwner(job.SubtaskID, subtaskID) {
 			continue
 		}
 
@@ -210,10 +630,22 @@ func (j *backgroundJobs) CollectReports() []BackgroundJobReport {
 			Duration:   duration,
 			Succeeded:  job.Succeeded,
 			TailOutput: job.TailOutput,
+			TaskID:     job.TaskID,
+			SubtaskID:  job.SubtaskID,
 		})
 	}
 
 	return reports
+}
+
+// sameBackgroundJobOwner compares two optional owner ids by value, with nil
+// matching only nil.
+func sameBackgroundJobOwner(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+
+	return *a == *b
 }
 
 // Running returns snapshots of the jobs that have not finished yet.
