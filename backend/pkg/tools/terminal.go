@@ -83,6 +83,20 @@ type terminal struct {
 	workspaceIsolation bool
 	workspaceMu        sync.Mutex
 	ensuredWorkspaces  map[string]bool
+	jobs               *backgroundJobs
+}
+
+// TerminalOption configures an optional part of the terminal tool without
+// changing every caller. Options are applied after the defaults.
+type TerminalOption func(*terminal)
+
+// WithBackgroundJobs shares the flow registry of tracked detached jobs with the
+// terminal, so its long-running commands are recorded and their results injected
+// later.
+func WithBackgroundJobs(jobs *backgroundJobs) TerminalOption {
+	return func(t *terminal) {
+		t.jobs = jobs
+	}
 }
 
 func NewTerminalTool(
@@ -94,8 +108,9 @@ func NewTerminalTool(
 	tlp TermLogProvider,
 	defaultExecTimeout time.Duration,
 	workspaceIsolation bool,
+	opts ...TerminalOption,
 ) Tool {
-	return &terminal{
+	t := &terminal{
 		flowID:             flowID,
 		taskID:             taskID,
 		subtaskID:          subtaskID,
@@ -107,6 +122,13 @@ func NewTerminalTool(
 		defaultExecTimeout: defaultExecTimeout,
 		workspaceIsolation: workspaceIsolation,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(t)
+		}
+	}
+
+	return t
 }
 
 func (t *terminal) configuredExecTimeout() time.Duration {
@@ -185,7 +207,37 @@ func (t *terminal) Handle(ctx context.Context, name string, args json.RawMessage
 				"output_file": outputFile,
 			}).Info("auto-detaching long-running command")
 		}
-		result, err := t.ExecCommand(ctx, action.Cwd, action.Input, detach, outputFile, timeout)
+		var job *BackgroundJob
+		if detach && t.jobs != nil && longRunningToolPattern.MatchString(action.Input) {
+			// Detached cracking tools and scans are tracked so the flow can report
+			// their result a posteriori instead of having the agent poll the file.
+			job = t.jobs.Start(action.Input, outputFile, timeout, t.taskID, t.subtaskID, time.Now())
+			outputFile = job.OutputFile
+			timeout = job.Timeout
+			logger.WithFields(logrus.Fields{
+				"background_job": job.ID,
+				"kind":           job.Kind,
+				"ttl":            job.Timeout.String(),
+				"output_file":    outputFile,
+			}).Info("tracking detached long-running command as background job")
+		}
+
+		var onDone func(output string, err error)
+		if job != nil {
+			jobID := job.ID
+			jobs := t.jobs
+			onDone = func(output string, err error) {
+				jobs.Finish(jobID, output, err == nil, time.Now())
+			}
+		}
+
+		result, err := t.execCommandTracked(ctx, action.Cwd, action.Input, detach, outputFile, timeout, job, onDone)
+		if err != nil && job != nil {
+			// The command never started (for example the container is not running).
+			// Finish is idempotent, so a job already completed by onDone keeps its
+			// outcome.
+			t.jobs.Finish(job.ID, result, false, time.Now())
+		}
 		return t.wrapCommandResult(ctx, args, name, result, err)
 	case FileToolName:
 		var action FileAction
@@ -280,14 +332,33 @@ func (t *terminal) ExecCommand(
 	outputFile string,
 	timeout time.Duration,
 ) (string, error) {
+	return t.execCommandTracked(ctx, cwd, command, detach, outputFile, timeout, nil, nil)
+}
+
+// execCommandTracked is the body of ExecCommand. When job is set, the command is
+// wrapped with the nice/timeout guard that enforces the job TTL and onDone is
+// called with the final output, so the registry learns the outcome even if the
+// caller already returned.
+func (t *terminal) execCommandTracked(
+	ctx context.Context,
+	cwd, command string,
+	detach bool,
+	outputFile string,
+	timeout time.Duration,
+	job *BackgroundJob,
+	onDone func(output string, err error),
+) (string, error) {
 	containerName := PrimaryTerminalName(t.tenantPrefix, t.flowID)
 
 	payload := command
+	if job != nil {
+		payload = backgroundJobCommand(command, job.Timeout)
+	}
 	if outputFile != "" {
 		// Stream the command's stdout and stderr into a file the agent can poll, while
 		// still showing them here. The wrapped command then writes to a pipe rather than
 		// a TTY, which also keeps TTY-interactive tools (ffuf) well behaved.
-		payload = withTee(command, outputFile)
+		payload = withTee(payload, outputFile)
 		payload = withOutputDirPrefix(payload, outputFile)
 	}
 	cmd := docker.SandboxCommand(payload)
@@ -327,7 +398,11 @@ func (t *terminal) ExecCommand(
 		return "", fmt.Errorf("failed to put terminal log (stdin): %w", err)
 	}
 
-	timeout = t.normalizeExecTimeout(timeout)
+	if job != nil {
+		timeout = job.Timeout
+	} else {
+		timeout = t.normalizeExecTimeout(timeout)
+	}
 
 	createResp, err := t.dockerClient.ContainerExecCreate(ctx, containerName, client.ExecCreateOptions{
 		Cmd:          cmd,
@@ -349,9 +424,19 @@ func (t *terminal) ExecCommand(
 		resultChan := make(chan execResult, 1)
 		// The caller is often cancelled right after the start, a delegation timing out, and that must not kill the command.
 		detachedCtx := context.WithoutCancel(ctx)
+		// The OS timeout wrapper stops a tracked job at its TTL; a short grace on
+		// the attach deadline lets its exit status be read instead of a deadline
+		// error. A non-tracked detached command keeps the original timeout.
+		waitTimeout := timeout
+		if job != nil {
+			waitTimeout = timeout + defaultExtraExecTimeout
+		}
 
 		go func() {
-			output, err := t.getExecResult(detachedCtx, createResp.ID, timeout, true)
+			output, err := t.getExecResult(detachedCtx, createResp.ID, waitTimeout, true)
+			if onDone != nil {
+				onDone(output, err)
+			}
 			resultChan <- execResult{output: output, err: err}
 		}()
 
@@ -362,12 +447,19 @@ func (t *terminal) ExecCommand(
 			}
 			return result.output, nil
 		case <-time.After(defaultQuickCheckTimeout):
+			var message string
 			if outputFile != "" {
-				return fmt.Sprintf("Command started in background with timeout %s (still running). "+
+				message = fmt.Sprintf("Command started in background with timeout %s (still running). "+
 					"Output is streamed to %s: poll it with the file tool or tail in a later call.",
-					timeout, outputFile), nil
+					timeout, outputFile)
+			} else {
+				message = fmt.Sprintf("Command started in background with timeout %s (still running)", timeout)
 			}
-			return fmt.Sprintf("Command started in background with timeout %s (still running)", timeout), nil
+			if job != nil {
+				message = fmt.Sprintf("BACKGROUND_JOB_STARTED id=%s kind=%s output=%s ttl=%s\n%s",
+					job.ID, job.Kind, job.OutputFile, job.Timeout, message)
+			}
+			return message, nil
 		}
 	}
 

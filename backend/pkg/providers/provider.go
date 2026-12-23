@@ -578,6 +578,7 @@ func (fp *flowProvider) RefineSubtasks(ctx context.Context, taskID int64) ([]too
 			"ToolPlaceholder":         ToolPlaceholder,
 			"UserFiles":               fp.userFilesListing(),
 			"SkillCatalogue":          fp.skillCatalogueText(ctx),
+			"BackgroundJobs":          fp.backgroundJobsSummary(),
 		},
 	}
 

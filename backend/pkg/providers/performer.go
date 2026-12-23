@@ -345,6 +345,22 @@ func (fp *flowProvider) performAgentChain(
 			logger.WithField("count", len(steers)).Info("operator steer delivered to agent chain")
 		}
 
+		// Background jobs (detached cracking tools and long scans) report back
+		// here: each finished result is injected once so the agent reads it
+		// without polling the output file.
+		if reports := fp.collectBackgroundJobReports(); len(reports) > 0 {
+			for _, report := range reports {
+				chain = append(chain, llms.TextParts(llms.ChatMessageTypeHuman, backgroundJobReportMessage(report)))
+				fp.recordHarnessEvent(ctx, taskID, subtaskID, chainID, string(optAgentType),
+					harnessEventBackgroundJobDone, backgroundJobDoneDetail(report))
+			}
+			if err := fp.updateMsgChain(ctx, optAgentType, chainID, chain, rollLastUpdateTime()); err != nil {
+				obs.LogErrorOrCancel(logger, err, "failed to update msg chain with background job results")
+				return err
+			}
+			logger.WithField("count", len(reports)).Info("background job results delivered to agent chain")
+		}
+
 		// Stage 2: a close signal that survived the deterministic idle gate is only
 		// honoured if an independent completion critic confirms the objective is
 		// genuinely met. A rejected signal is fed back and the chain keeps working.
@@ -811,6 +827,18 @@ func (fp *flowProvider) execToolCall(
 	// augment it; both the no-progress fingerprint and the closure idle check
 	// must see the primitive's own output.
 	rawResponse := response
+	if funcName == tools.TerminalToolName {
+		if started, ok := parseBackgroundJobStarted(rawResponse); ok {
+			fp.recordHarnessEvent(ctx, taskID, subtaskID, chainID, string(optAgentType),
+				harnessEventBackgroundJobStart, map[string]any{
+					"id":          started.id,
+					"kind":        started.kind,
+					"output_file": started.output,
+					"ttl":         started.ttl,
+					"agent":       string(optAgentType),
+				})
+		}
+	}
 	closureDet.observeResult(rawResponse)
 	if watchdog != nil {
 		watchdog.observeResult(funcName, rawResponse)

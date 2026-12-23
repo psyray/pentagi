@@ -313,6 +313,7 @@ var PromptVariables = map[PromptType][]string{
 		"ToolPlaceholder",
 		"UserFiles",
 		"SkillCatalogue",
+		"BackgroundJobs",
 	},
 	PromptTypeSubtasksRefiner: {
 		"Task",
