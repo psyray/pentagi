@@ -22,11 +22,12 @@ INSERT INTO subtasks (
   evidence,
   budget_seconds,
   depends_on,
-  parallel_group
+  parallel_group,
+  unblocks
 ) VALUES (
-  $1, $2, $3, $4, $5, $6, $7, $8, $9
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
-RETURNING id, status, title, description, result, task_id, created_at, updated_at, context, type, evidence, budget_seconds, depends_on, parallel_group
+RETURNING id, status, title, description, result, task_id, created_at, updated_at, context, type, evidence, budget_seconds, depends_on, parallel_group, unblocks
 `
 
 type CreateSubtaskParams struct {
@@ -39,6 +40,7 @@ type CreateSubtaskParams struct {
 	BudgetSeconds sql.NullInt32  `json:"budget_seconds"`
 	DependsOn     []int64        `json:"depends_on"`
 	ParallelGroup sql.NullString `json:"parallel_group"`
+	Unblocks      sql.NullString `json:"unblocks"`
 }
 
 func (q *Queries) CreateSubtask(ctx context.Context, arg CreateSubtaskParams) (Subtask, error) {
@@ -52,6 +54,7 @@ func (q *Queries) CreateSubtask(ctx context.Context, arg CreateSubtaskParams) (S
 		arg.BudgetSeconds,
 		pq.Array(arg.DependsOn),
 		arg.ParallelGroup,
+		arg.Unblocks,
 	)
 	var i Subtask
 	err := row.Scan(
@@ -69,6 +72,7 @@ func (q *Queries) CreateSubtask(ctx context.Context, arg CreateSubtaskParams) (S
 		&i.BudgetSeconds,
 		pq.Array(&i.DependsOn),
 		&i.ParallelGroup,
+		&i.Unblocks,
 	)
 	return i, err
 }
@@ -95,7 +99,7 @@ func (q *Queries) DeleteSubtasks(ctx context.Context, ids []int64) error {
 
 const getFlowSubtask = `-- name: GetFlowSubtask :one
 SELECT
-  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group
+  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group, s.unblocks
 FROM subtasks s
 INNER JOIN tasks t ON s.task_id = t.id
 INNER JOIN flows f ON t.flow_id = f.id
@@ -125,13 +129,14 @@ func (q *Queries) GetFlowSubtask(ctx context.Context, arg GetFlowSubtaskParams) 
 		&i.BudgetSeconds,
 		pq.Array(&i.DependsOn),
 		&i.ParallelGroup,
+		&i.Unblocks,
 	)
 	return i, err
 }
 
 const getFlowSubtasks = `-- name: GetFlowSubtasks :many
 SELECT
-  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group
+  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group, s.unblocks
 FROM subtasks s
 INNER JOIN tasks t ON s.task_id = t.id
 INNER JOIN flows f ON t.flow_id = f.id
@@ -163,6 +168,7 @@ func (q *Queries) GetFlowSubtasks(ctx context.Context, flowID int64) ([]Subtask,
 			&i.BudgetSeconds,
 			pq.Array(&i.DependsOn),
 			&i.ParallelGroup,
+			&i.Unblocks,
 		); err != nil {
 			return nil, err
 		}
@@ -179,7 +185,7 @@ func (q *Queries) GetFlowSubtasks(ctx context.Context, flowID int64) ([]Subtask,
 
 const getFlowTaskSubtasks = `-- name: GetFlowTaskSubtasks :many
 SELECT
-  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group
+  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group, s.unblocks
 FROM subtasks s
 INNER JOIN tasks t ON s.task_id = t.id
 INNER JOIN flows f ON t.flow_id = f.id
@@ -216,6 +222,7 @@ func (q *Queries) GetFlowTaskSubtasks(ctx context.Context, arg GetFlowTaskSubtas
 			&i.BudgetSeconds,
 			pq.Array(&i.DependsOn),
 			&i.ParallelGroup,
+			&i.Unblocks,
 		); err != nil {
 			return nil, err
 		}
@@ -232,7 +239,7 @@ func (q *Queries) GetFlowTaskSubtasks(ctx context.Context, arg GetFlowTaskSubtas
 
 const getSubtask = `-- name: GetSubtask :one
 SELECT
-  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group
+  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group, s.unblocks
 FROM subtasks s
 WHERE s.id = $1
 `
@@ -255,13 +262,14 @@ func (q *Queries) GetSubtask(ctx context.Context, id int64) (Subtask, error) {
 		&i.BudgetSeconds,
 		pq.Array(&i.DependsOn),
 		&i.ParallelGroup,
+		&i.Unblocks,
 	)
 	return i, err
 }
 
 const getTaskCompletedSubtasks = `-- name: GetTaskCompletedSubtasks :many
 SELECT
-  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group
+  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group, s.unblocks
 FROM subtasks s
 INNER JOIN tasks t ON s.task_id = t.id
 INNER JOIN flows f ON t.flow_id = f.id
@@ -293,6 +301,7 @@ func (q *Queries) GetTaskCompletedSubtasks(ctx context.Context, taskID int64) ([
 			&i.BudgetSeconds,
 			pq.Array(&i.DependsOn),
 			&i.ParallelGroup,
+			&i.Unblocks,
 		); err != nil {
 			return nil, err
 		}
@@ -309,7 +318,7 @@ func (q *Queries) GetTaskCompletedSubtasks(ctx context.Context, taskID int64) ([
 
 const getTaskPlannedSubtasks = `-- name: GetTaskPlannedSubtasks :many
 SELECT
-  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group
+  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group, s.unblocks
 FROM subtasks s
 INNER JOIN tasks t ON s.task_id = t.id
 INNER JOIN flows f ON t.flow_id = f.id
@@ -341,6 +350,7 @@ func (q *Queries) GetTaskPlannedSubtasks(ctx context.Context, taskID int64) ([]S
 			&i.BudgetSeconds,
 			pq.Array(&i.DependsOn),
 			&i.ParallelGroup,
+			&i.Unblocks,
 		); err != nil {
 			return nil, err
 		}
@@ -357,7 +367,7 @@ func (q *Queries) GetTaskPlannedSubtasks(ctx context.Context, taskID int64) ([]S
 
 const getTaskSubtasks = `-- name: GetTaskSubtasks :many
 SELECT
-  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group
+  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group, s.unblocks
 FROM subtasks s
 INNER JOIN tasks t ON s.task_id = t.id
 INNER JOIN flows f ON t.flow_id = f.id
@@ -389,6 +399,7 @@ func (q *Queries) GetTaskSubtasks(ctx context.Context, taskID int64) ([]Subtask,
 			&i.BudgetSeconds,
 			pq.Array(&i.DependsOn),
 			&i.ParallelGroup,
+			&i.Unblocks,
 		); err != nil {
 			return nil, err
 		}
@@ -405,7 +416,7 @@ func (q *Queries) GetTaskSubtasks(ctx context.Context, taskID int64) ([]Subtask,
 
 const getUserFlowSubtasks = `-- name: GetUserFlowSubtasks :many
 SELECT
-  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group
+  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group, s.unblocks
 FROM subtasks s
 INNER JOIN tasks t ON s.task_id = t.id
 INNER JOIN flows f ON t.flow_id = f.id
@@ -443,6 +454,7 @@ func (q *Queries) GetUserFlowSubtasks(ctx context.Context, arg GetUserFlowSubtas
 			&i.BudgetSeconds,
 			pq.Array(&i.DependsOn),
 			&i.ParallelGroup,
+			&i.Unblocks,
 		); err != nil {
 			return nil, err
 		}
@@ -459,7 +471,7 @@ func (q *Queries) GetUserFlowSubtasks(ctx context.Context, arg GetUserFlowSubtas
 
 const getUserFlowTaskSubtasks = `-- name: GetUserFlowTaskSubtasks :many
 SELECT
-  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group
+  s.id, s.status, s.title, s.description, s.result, s.task_id, s.created_at, s.updated_at, s.context, s.type, s.evidence, s.budget_seconds, s.depends_on, s.parallel_group, s.unblocks
 FROM subtasks s
 INNER JOIN tasks t ON s.task_id = t.id
 INNER JOIN flows f ON t.flow_id = f.id
@@ -498,6 +510,7 @@ func (q *Queries) GetUserFlowTaskSubtasks(ctx context.Context, arg GetUserFlowTa
 			&i.BudgetSeconds,
 			pq.Array(&i.DependsOn),
 			&i.ParallelGroup,
+			&i.Unblocks,
 		); err != nil {
 			return nil, err
 		}
@@ -516,7 +529,7 @@ const updateSubtaskContext = `-- name: UpdateSubtaskContext :one
 UPDATE subtasks
 SET context = $1
 WHERE id = $2
-RETURNING id, status, title, description, result, task_id, created_at, updated_at, context, type, evidence, budget_seconds, depends_on, parallel_group
+RETURNING id, status, title, description, result, task_id, created_at, updated_at, context, type, evidence, budget_seconds, depends_on, parallel_group, unblocks
 `
 
 type UpdateSubtaskContextParams struct {
@@ -542,15 +555,32 @@ func (q *Queries) UpdateSubtaskContext(ctx context.Context, arg UpdateSubtaskCon
 		&i.BudgetSeconds,
 		pq.Array(&i.DependsOn),
 		&i.ParallelGroup,
+		&i.Unblocks,
 	)
 	return i, err
+}
+
+const updateSubtaskDependsOn = `-- name: UpdateSubtaskDependsOn :exec
+UPDATE subtasks
+SET depends_on = $2
+WHERE id = $1
+`
+
+type UpdateSubtaskDependsOnParams struct {
+	ID        int64   `json:"id"`
+	DependsOn []int64 `json:"depends_on"`
+}
+
+func (q *Queries) UpdateSubtaskDependsOn(ctx context.Context, arg UpdateSubtaskDependsOnParams) error {
+	_, err := q.db.ExecContext(ctx, updateSubtaskDependsOn, arg.ID, pq.Array(arg.DependsOn))
+	return err
 }
 
 const updateSubtaskFailedResult = `-- name: UpdateSubtaskFailedResult :one
 UPDATE subtasks
 SET status = 'failed', result = $1
 WHERE id = $2
-RETURNING id, status, title, description, result, task_id, created_at, updated_at, context, type, evidence, budget_seconds, depends_on, parallel_group
+RETURNING id, status, title, description, result, task_id, created_at, updated_at, context, type, evidence, budget_seconds, depends_on, parallel_group, unblocks
 `
 
 type UpdateSubtaskFailedResultParams struct {
@@ -576,6 +606,7 @@ func (q *Queries) UpdateSubtaskFailedResult(ctx context.Context, arg UpdateSubta
 		&i.BudgetSeconds,
 		pq.Array(&i.DependsOn),
 		&i.ParallelGroup,
+		&i.Unblocks,
 	)
 	return i, err
 }
@@ -584,7 +615,7 @@ const updateSubtaskFinishedResult = `-- name: UpdateSubtaskFinishedResult :one
 UPDATE subtasks
 SET status = 'finished', result = $1
 WHERE id = $2
-RETURNING id, status, title, description, result, task_id, created_at, updated_at, context, type, evidence, budget_seconds, depends_on, parallel_group
+RETURNING id, status, title, description, result, task_id, created_at, updated_at, context, type, evidence, budget_seconds, depends_on, parallel_group, unblocks
 `
 
 type UpdateSubtaskFinishedResultParams struct {
@@ -610,6 +641,66 @@ func (q *Queries) UpdateSubtaskFinishedResult(ctx context.Context, arg UpdateSub
 		&i.BudgetSeconds,
 		pq.Array(&i.DependsOn),
 		&i.ParallelGroup,
+		&i.Unblocks,
+	)
+	return i, err
+}
+
+const updateSubtaskPlanning = `-- name: UpdateSubtaskPlanning :one
+UPDATE subtasks
+SET title = $2,
+    description = $3,
+    type = $4,
+    evidence = $5,
+    budget_seconds = $6,
+    depends_on = $7,
+    parallel_group = $8,
+    unblocks = $9
+WHERE id = $1
+RETURNING id, status, title, description, result, task_id, created_at, updated_at, context, type, evidence, budget_seconds, depends_on, parallel_group, unblocks
+`
+
+type UpdateSubtaskPlanningParams struct {
+	ID            int64          `json:"id"`
+	Title         string         `json:"title"`
+	Description   string         `json:"description"`
+	Type          sql.NullString `json:"type"`
+	Evidence      []string       `json:"evidence"`
+	BudgetSeconds sql.NullInt32  `json:"budget_seconds"`
+	DependsOn     []int64        `json:"depends_on"`
+	ParallelGroup sql.NullString `json:"parallel_group"`
+	Unblocks      sql.NullString `json:"unblocks"`
+}
+
+func (q *Queries) UpdateSubtaskPlanning(ctx context.Context, arg UpdateSubtaskPlanningParams) (Subtask, error) {
+	row := q.db.QueryRowContext(ctx, updateSubtaskPlanning,
+		arg.ID,
+		arg.Title,
+		arg.Description,
+		arg.Type,
+		pq.Array(arg.Evidence),
+		arg.BudgetSeconds,
+		pq.Array(arg.DependsOn),
+		arg.ParallelGroup,
+		arg.Unblocks,
+	)
+	var i Subtask
+	err := row.Scan(
+		&i.ID,
+		&i.Status,
+		&i.Title,
+		&i.Description,
+		&i.Result,
+		&i.TaskID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Context,
+		&i.Type,
+		pq.Array(&i.Evidence),
+		&i.BudgetSeconds,
+		pq.Array(&i.DependsOn),
+		&i.ParallelGroup,
+		&i.Unblocks,
 	)
 	return i, err
 }
@@ -618,7 +709,7 @@ const updateSubtaskResult = `-- name: UpdateSubtaskResult :one
 UPDATE subtasks
 SET result = $1
 WHERE id = $2
-RETURNING id, status, title, description, result, task_id, created_at, updated_at, context, type, evidence, budget_seconds, depends_on, parallel_group
+RETURNING id, status, title, description, result, task_id, created_at, updated_at, context, type, evidence, budget_seconds, depends_on, parallel_group, unblocks
 `
 
 type UpdateSubtaskResultParams struct {
@@ -644,77 +735,7 @@ func (q *Queries) UpdateSubtaskResult(ctx context.Context, arg UpdateSubtaskResu
 		&i.BudgetSeconds,
 		pq.Array(&i.DependsOn),
 		&i.ParallelGroup,
-	)
-	return i, err
-}
-
-const updateSubtaskDependsOn = `-- name: UpdateSubtaskDependsOn :exec
-UPDATE subtasks
-SET depends_on = $2
-WHERE id = $1
-`
-
-type UpdateSubtaskDependsOnParams struct {
-	ID        int64   `json:"id"`
-	DependsOn []int64 `json:"depends_on"`
-}
-
-func (q *Queries) UpdateSubtaskDependsOn(ctx context.Context, arg UpdateSubtaskDependsOnParams) error {
-	_, err := q.db.ExecContext(ctx, updateSubtaskDependsOn, arg.ID, pq.Array(arg.DependsOn))
-	return err
-}
-
-const updateSubtaskPlanning = `-- name: UpdateSubtaskPlanning :one
-UPDATE subtasks
-SET title = $2,
-    description = $3,
-    type = $4,
-    evidence = $5,
-    budget_seconds = $6,
-    depends_on = $7,
-    parallel_group = $8
-WHERE id = $1
-RETURNING id, status, title, description, result, task_id, created_at, updated_at, context, type, evidence, budget_seconds, depends_on, parallel_group
-`
-
-type UpdateSubtaskPlanningParams struct {
-	ID            int64          `json:"id"`
-	Title         string         `json:"title"`
-	Description   string         `json:"description"`
-	Type          sql.NullString `json:"type"`
-	Evidence      []string       `json:"evidence"`
-	BudgetSeconds sql.NullInt32  `json:"budget_seconds"`
-	DependsOn     []int64        `json:"depends_on"`
-	ParallelGroup sql.NullString `json:"parallel_group"`
-}
-
-func (q *Queries) UpdateSubtaskPlanning(ctx context.Context, arg UpdateSubtaskPlanningParams) (Subtask, error) {
-	row := q.db.QueryRowContext(ctx, updateSubtaskPlanning,
-		arg.ID,
-		arg.Title,
-		arg.Description,
-		arg.Type,
-		pq.Array(arg.Evidence),
-		arg.BudgetSeconds,
-		pq.Array(arg.DependsOn),
-		arg.ParallelGroup,
-	)
-	var i Subtask
-	err := row.Scan(
-		&i.ID,
-		&i.Status,
-		&i.Title,
-		&i.Description,
-		&i.Result,
-		&i.TaskID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.Context,
-		&i.Type,
-		pq.Array(&i.Evidence),
-		&i.BudgetSeconds,
-		pq.Array(&i.DependsOn),
-		&i.ParallelGroup,
+		&i.Unblocks,
 	)
 	return i, err
 }
@@ -723,7 +744,7 @@ const updateSubtaskStatus = `-- name: UpdateSubtaskStatus :one
 UPDATE subtasks
 SET status = $1
 WHERE id = $2
-RETURNING id, status, title, description, result, task_id, created_at, updated_at, context, type, evidence, budget_seconds, depends_on, parallel_group
+RETURNING id, status, title, description, result, task_id, created_at, updated_at, context, type, evidence, budget_seconds, depends_on, parallel_group, unblocks
 `
 
 type UpdateSubtaskStatusParams struct {
@@ -749,6 +770,7 @@ func (q *Queries) UpdateSubtaskStatus(ctx context.Context, arg UpdateSubtaskStat
 		&i.BudgetSeconds,
 		pq.Array(&i.DependsOn),
 		&i.ParallelGroup,
+		&i.Unblocks,
 	)
 	return i, err
 }

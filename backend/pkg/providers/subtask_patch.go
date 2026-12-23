@@ -298,6 +298,7 @@ func subtaskInfoFromDB(st database.Subtask) tools.SubtaskInfo {
 		BudgetSeconds: tools.Int64(int64(st.BudgetSeconds.Int32)),
 		DependsOn:     st.DependsOn,
 		ParallelGroup: tools.NormalizeSubtaskMetadata(st.ParallelGroup.String),
+		Unblocks:      tools.NormalizeSubtaskMetadata(st.Unblocks.String),
 	}
 }
 

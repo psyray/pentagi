@@ -651,6 +651,61 @@ func TestSubtaskPatch_ApplySubtaskOperations_KeepsPlanningMetadata(t *testing.T)
 	})
 }
 
+func TestSubtaskInfoFromDB_CarriesUnblocks(t *testing.T) {
+	t.Parallel()
+
+	st := database.Subtask{
+		Title: "Crack", Description: "recover the password",
+		Type:     database.StringToNullString("credential-access"),
+		Unblocks: database.StringToNullString("root via SSH"),
+	}
+	assert.Equal(t, "root via SSH", subtaskInfoFromDB(st).Unblocks)
+
+	assert.Empty(t, subtaskInfoFromDB(database.Subtask{}).Unblocks,
+		"a NULL unblocks becomes the empty value")
+	assert.Empty(t, subtaskInfoFromDB(database.Subtask{
+		Unblocks: database.StringToNullString(tools.SubtaskMetadataNone),
+	}).Unblocks, "a persisted none sentinel is not carried back into the plan")
+}
+
+func TestSubtaskPatch_ModifyUnblocksKeepsClearsAndSets(t *testing.T) {
+	t.Parallel()
+
+	planned := []database.Subtask{{
+		ID: 1, Title: "Crack the hash", Description: "recover the password",
+		Type:     database.StringToNullString("credential-access"),
+		Unblocks: database.StringToNullString("root via SSH"),
+	}}
+
+	t.Run("a modify on another field keeps the persisted unblocks", func(t *testing.T) {
+		got, err := applySubtaskOperations(planned, tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
+			{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1), Title: "Crack the NTLM hash"},
+		}}, false, 0, subtaskPatchLogger())
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "Crack the NTLM hash", got[0].Title)
+		assert.Equal(t, "root via SSH", got[0].Unblocks)
+	})
+
+	t.Run("none clears the persisted unblocks", func(t *testing.T) {
+		got, err := applySubtaskOperations(planned, tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
+			{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1), Unblocks: tools.SubtaskMetadataNone},
+		}}, false, 0, subtaskPatchLogger())
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Empty(t, got[0].Unblocks)
+	})
+
+	t.Run("a new value replaces the persisted unblocks", func(t *testing.T) {
+		got, err := applySubtaskOperations(planned, tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
+			{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1), Unblocks: "lateral movement to host B"},
+		}}, false, 0, subtaskPatchLogger())
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "lateral movement to host B", got[0].Unblocks)
+	})
+}
+
 func TestSubtaskPatch_ApplySubtaskOperations_CarriesUnblocks(t *testing.T) {
 	planned := []database.Subtask{{
 		ID: 1, Title: "Crack the hash", Description: "recover the password",

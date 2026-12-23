@@ -106,6 +106,7 @@ func (stc *subtaskController) GenerateSubtasks(ctx context.Context) error {
 			BudgetSeconds: database.Int64ToNullInt32(int64(info.BudgetSeconds)),
 			DependsOn:     info.DependsOn,
 			ParallelGroup: database.StringToNullString(info.ParallelGroup),
+			Unblocks:      database.StringToNullString(info.Unblocks),
 		})
 		if err != nil {
 			return fmt.Errorf("failed to create subtask for task %d: %w", stc.taskCtx.TaskID, err)
@@ -272,6 +273,7 @@ func (stc *subtaskController) RefineSubtasks(ctx context.Context) error {
 				BudgetSeconds: database.Int64ToNullInt32(int64(info.BudgetSeconds)),
 				DependsOn:     info.DependsOn,
 				ParallelGroup: database.StringToNullString(info.ParallelGroup),
+				Unblocks:      database.StringToNullString(info.Unblocks),
 			}); err != nil {
 				return fmt.Errorf("failed to update subtask %d for task %d: %w", info.ID, stc.taskCtx.TaskID, err)
 			}
@@ -289,6 +291,7 @@ func (stc *subtaskController) RefineSubtasks(ctx context.Context) error {
 			BudgetSeconds: database.Int64ToNullInt32(int64(info.BudgetSeconds)),
 			DependsOn:     info.DependsOn,
 			ParallelGroup: database.StringToNullString(info.ParallelGroup),
+			Unblocks:      database.StringToNullString(info.Unblocks),
 		})
 		if err != nil {
 			return fmt.Errorf("failed to create subtask for task %d: %w", stc.taskCtx.TaskID, err)

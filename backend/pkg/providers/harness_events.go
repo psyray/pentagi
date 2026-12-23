@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"pentagi/pkg/database"
+	"pentagi/pkg/tools"
 
 	"github.com/sirupsen/logrus"
 )
@@ -26,6 +29,7 @@ const (
 	harnessEventDeadEnd            = "dead_end"
 	harnessEventBackgroundJobStart = "background_job_start"
 	harnessEventBackgroundJobDone  = "background_job_done"
+	harnessEventRefinerPatch       = "refiner_patch"
 )
 
 // harnessEventSink is the narrow database contract of the harness
@@ -137,4 +141,60 @@ func (fp *flowProvider) observeClosureVerdict(
 		"critic_confirmed": cd.criticConfirmed,
 		"critic_calls":     cd.criticCalls,
 	})
+}
+
+// maxRefinerPatchErrorRunes bounds the error text copied into a refiner_patch
+// harness event so a long model reply cannot bloat the row.
+const maxRefinerPatchErrorRunes = 400
+
+// refinerPatchRejectReason classifies a refiner patch refusal into a small set
+// of failure modes for aggregation. The coding/setup limit is checked before
+// the generic operation bound because its message also says "maximum is".
+func refinerPatchRejectReason(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "must state in unblocks"):
+		return "unblocks_missing"
+	case strings.Contains(msg, "coding/setup"):
+		return "coding_adds_limit"
+	case strings.Contains(msg, "maximum is"):
+		return "operations_limit"
+	case strings.Contains(msg, "requires at least one field"):
+		return "empty_modify"
+	default:
+		return "invalid_patch"
+	}
+}
+
+// refinerPatchDetail builds the detail payload of one refiner_patch harness
+// event: whether the patch was accepted, why it was refused, the patch shape
+// and how the credential-access/cracking operations stated their unblocks.
+// unblocks_present is true when at least one credential operation carries a
+// value; unblocks_missing counts the ones that do not.
+func refinerPatchDetail(patch tools.SubtaskPatch, accepted bool, reason string, err error) map[string]any {
+	credentialOps, withUnblocks, missing := patch.CredentialOperationStats()
+	detail := map[string]any{
+		"accepted":         accepted,
+		"reason":           reason,
+		"operations":       len(patch.Operations),
+		"credential_adds":  credentialOps,
+		"unblocks_present": withUnblocks > 0,
+		"unblocks_missing": missing,
+	}
+	if err != nil {
+		detail["error"] = truncateRefinerPatchError(err.Error())
+	}
+
+	return detail
+}
+
+func truncateRefinerPatchError(msg string) string {
+	if utf8.RuneCountInString(msg) <= maxRefinerPatchErrorRunes {
+		return msg
+	}
+
+	return string([]rune(msg)[:maxRefinerPatchErrorRunes]) + "..."
 }

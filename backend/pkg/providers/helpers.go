@@ -1367,6 +1367,9 @@ func subtaskMetadataLine(subtask tools.SubtaskInfo) string {
 		}
 		parts = append(parts, label)
 	}
+	if unblocks := tools.NormalizeSubtaskMetadata(strings.TrimSpace(subtask.Unblocks)); unblocks != "" {
+		parts = append(parts, "Unblocks: "+unblocks)
+	}
 	if recommended := tools.RecommendedToolsLine(subtaskType); recommended != "" {
 		parts = append(parts, "Recommended tools: "+recommended)
 	}

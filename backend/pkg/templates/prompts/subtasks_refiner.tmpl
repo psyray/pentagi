@@ -39,6 +39,7 @@
       {{with .Evidence}}<evidence>{{.}}</evidence>{{end}}
       {{if .BudgetEffective}}<budget_seconds>{{.BudgetEffective}}</budget_seconds>{{end}}
       {{if .RecommendedTools}}<recommended_tools>{{.RecommendedTools}}</recommended_tools>{{end}}
+      {{if .Unblocks.Valid}}<unblocks>{{.Unblocks.String}}</unblocks>{{end}}
     </subtask>
     {{end}}
   </completed_subtasks>
@@ -57,6 +58,7 @@
       {{if .RecommendedTools}}<recommended_tools>{{.RecommendedTools}}</recommended_tools>{{end}}
       {{if .DependsOn}}<depends_on>{{.DependsOn}}</depends_on>{{end}}
       {{if .ParallelGroup.Valid}}<parallel_group>{{.ParallelGroup.String}}</parallel_group>{{end}}
+      {{if .Unblocks.Valid}}<unblocks>{{.Unblocks.String}}</unblocks>{{end}}
     </subtask>
     {{end}}
   </planned_subtasks>

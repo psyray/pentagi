@@ -308,11 +308,15 @@ func (fp *flowProvider) performSubtasksRefiner(
 			logger.WithField("args_len", len(args)).Debug("received subtask patch")
 			if err := json.Unmarshal(args, &subtaskPatch); err != nil {
 				logger.WithError(err).Error("failed to unmarshal subtask patch")
+				fp.recordHarnessEvent(ctx, &taskID, nil, 0, string(optAgentType), harnessEventRefinerPatch,
+					refinerPatchDetail(tools.SubtaskPatch{}, false, "parse_error", err))
 				return "", fmt.Errorf("failed to unmarshal subtask patch: %w", err)
 			}
 			subtaskPatch.Normalize()
 			if err := subtaskPatch.ValidateRefiner(); err != nil {
 				logger.WithError(err).Error("invalid subtask patch")
+				fp.recordHarnessEvent(ctx, &taskID, nil, 0, string(optAgentType), harnessEventRefinerPatch,
+					refinerPatchDetail(subtaskPatch, false, refinerPatchRejectReason(err), err))
 				return "", fmt.Errorf("invalid subtask patch: %w", err)
 			}
 			// Refuse to silently re-add a subtask that already failed with the same
@@ -324,9 +328,13 @@ func (fp *flowProvider) performSubtasksRefiner(
 				} else if title, dup := findDuplicateFailedAdd(all, subtaskPatch); dup {
 					logger.WithField("duplicate_title", title).
 						Warn("refiner attempted to re-add a failed subtask with the same hypothesis")
+					fp.recordHarnessEvent(ctx, &taskID, nil, 0, string(optAgentType), harnessEventRefinerPatch,
+						refinerPatchDetail(subtaskPatch, false, "duplicate_failed", nil))
 					return "", fmt.Errorf("a subtask already failed with the same title and description (%q): that hypothesis was already tried. State a genuinely new hypothesis (change the title and description) or choose another planned track instead of re-adding it", title)
 				}
 			}
+			fp.recordHarnessEvent(ctx, &taskID, nil, 0, string(optAgentType), harnessEventRefinerPatch,
+				refinerPatchDetail(subtaskPatch, true, "ok", nil))
 			logger.WithField("operations_count", len(subtaskPatch.Operations)).Debug("subtask patch validated")
 			return "subtask patch successfully processed", nil
 		},
