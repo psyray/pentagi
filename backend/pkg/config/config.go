@@ -348,8 +348,11 @@ type Config struct {
 	LangfuseSecretKey string `env:"LANGFUSE_SECRET_KEY"`
 
 	// === Knowledge Graph: Graphiti + Neo4j ===
-	GraphitiEnabled bool   `env:"GRAPHITI_ENABLED" envDefault:"false"`
-	GraphitiTimeout int    `env:"GRAPHITI_TIMEOUT" envDefault:"30"`
+	GraphitiEnabled bool `env:"GRAPHITI_ENABLED" envDefault:"false"`
+	// GraphitiTimeout bounds one Graphiti call (search, batch extraction, outbox
+	// flush). 60 s gives an episode-context search time to return while the
+	// graph ingestion queue is busy; the old 30 s saw one timeout in campaign 58.
+	GraphitiTimeout int    `env:"GRAPHITI_TIMEOUT" envDefault:"60"`
 	GraphitiURL     string `env:"GRAPHITI_URL"`
 
 	// Graphiti ingestion batching: consecutive target tool executions of the same
