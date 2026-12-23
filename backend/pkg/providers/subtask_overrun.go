@@ -39,9 +39,14 @@ func (fp *flowProvider) plannedSubtaskBudgetSeconds(ctx context.Context, subtask
 	return defaultSubtaskBudgetSeconds(subtaskType)
 }
 
-// observeSubtaskOverrun records the first time a subtask chain is seen and emits
-// one subtask_overrun harness event when elapsed wall-clock exceeds twice the
-// planned budget. It records at most one event per subtask.
+// observeSubtaskOverrun records when a subtask chain is first seen and emits one
+// subtask_overrun harness event when elapsed wall clock exceeds twice the
+// planned budget. The wall clock starts at subtask.CreatedAt when valid, so time
+// spent queued before the first chain observation still counts; campaign 60 saw
+// subtasks run at 3.3x and 3.9x their budget without the event because the clock
+// only started at the first chain iteration. When CreatedAt is missing or zero,
+// the first observation is the fallback anchor. It records at most one event per
+// subtask.
 func (fp *flowProvider) observeSubtaskOverrun(
 	ctx context.Context,
 	taskID, subtaskID *int64,
@@ -49,7 +54,33 @@ func (fp *flowProvider) observeSubtaskOverrun(
 	agentType string,
 	plannedSeconds int,
 ) {
-	fp.observeSubtaskOverrunAt(ctx, taskID, subtaskID, chainID, agentType, plannedSeconds, time.Now())
+	createdAt := time.Time{}
+	if fp != nil && subtaskID != nil && fp.db != nil && !fp.subtaskOverrunSeen(*subtaskID) {
+		createdAt = fp.subtaskCreatedAt(ctx, *subtaskID)
+	}
+	fp.observeSubtaskOverrunAt(ctx, taskID, subtaskID, chainID, agentType, plannedSeconds, createdAt, time.Now())
+}
+
+// subtaskOverrunSeen reports whether an anchor was already recorded for the
+// subtask, avoiding a database read on every chain iteration.
+func (fp *flowProvider) subtaskOverrunSeen(subtaskID int64) bool {
+	fp.subtaskOverrunMx.Lock()
+	defer fp.subtaskOverrunMx.Unlock()
+	_, seen := fp.subtaskOverrunStart[subtaskID]
+
+	return seen
+}
+
+// subtaskCreatedAt returns the creation time of the subtask or the zero time
+// when it is unavailable. Fail-open: a database error keeps the first
+// observation as the anchor.
+func (fp *flowProvider) subtaskCreatedAt(ctx context.Context, subtaskID int64) time.Time {
+	subtask, err := fp.db.GetSubtask(ctx, subtaskID)
+	if err != nil || !subtask.CreatedAt.Valid {
+		return time.Time{}
+	}
+
+	return subtask.CreatedAt.Time
 }
 
 func (fp *flowProvider) observeSubtaskOverrunAt(
@@ -58,6 +89,7 @@ func (fp *flowProvider) observeSubtaskOverrunAt(
 	chainID int64,
 	agentType string,
 	plannedSeconds int,
+	createdAt time.Time,
 	now time.Time,
 ) {
 	if fp == nil || subtaskID == nil || plannedSeconds <= 0 {
@@ -71,7 +103,10 @@ func (fp *flowProvider) observeSubtaskOverrunAt(
 	start, seen := fp.subtaskOverrunStart[*subtaskID]
 	if !seen {
 		start = now
-		fp.subtaskOverrunStart[*subtaskID] = now
+		if !createdAt.IsZero() && createdAt.Before(now) {
+			start = createdAt
+		}
+		fp.subtaskOverrunStart[*subtaskID] = start
 	}
 	if fp.subtaskOverrunRecorded[*subtaskID] {
 		fp.subtaskOverrunMx.Unlock()

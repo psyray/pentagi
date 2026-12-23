@@ -8,6 +8,7 @@ import (
 
 	"pentagi/pkg/config"
 	"pentagi/pkg/database"
+	"pentagi/pkg/providers/pconfig"
 	"pentagi/pkg/tools"
 
 	"github.com/stretchr/testify/assert"
@@ -84,6 +85,100 @@ func TestProgressObserver_CoversNonTargetSubtasks(t *testing.T) {
 	require.NotNil(t, w, "a setup subtask is observed through artifact progress")
 	assert.False(t, w.expectsTarget())
 	assert.Equal(t, 20, w.sameToolLimit, "the execution monitor threshold feeds the unified observer")
+}
+
+func TestAgentTargetCapable(t *testing.T) {
+	t.Parallel()
+
+	for _, agentType := range []pconfig.ProviderOptionsType{
+		pconfig.OptionsTypePrimaryAgent,
+		pconfig.OptionsTypePentester,
+		pconfig.OptionsTypeCoder,
+		pconfig.OptionsTypeInstaller,
+	} {
+		assert.True(t, agentTargetCapable(agentType), "%s is target-capable", agentType)
+	}
+	for _, agentType := range []pconfig.ProviderOptionsType{
+		pconfig.OptionsTypeAssistant,
+		pconfig.OptionsTypeSimple,
+		pconfig.OptionsTypeSimpleJSON,
+		pconfig.OptionsTypeAdviser,
+		pconfig.OptionsTypeGenerator,
+		pconfig.OptionsTypeRefiner,
+		pconfig.OptionsTypeSearcher,
+		pconfig.OptionsTypeEnricher,
+		pconfig.OptionsTypeReflector,
+		pconfig.OptionsTypeReporter,
+	} {
+		assert.False(t, agentTargetCapable(agentType), "%s cannot contact the target", agentType)
+	}
+}
+
+func TestProgressObserver_SkipsTargetWatchdogForNonTargetCapableAgents(t *testing.T) {
+	t.Parallel()
+
+	fp := newObserverFlowProvider(database.Subtask{
+		ID:          7,
+		Title:       "Research the target",
+		Description: "probe 10.0.0.5",
+		Type:        sql.NullString{String: "research", Valid: true},
+	})
+	id := int64(7)
+
+	assert.Nil(t, fp.newProgressWatchdogForAgent(context.Background(), pconfig.OptionsTypeSearcher, nil, &id),
+		"a searcher chain must not be watched for target contact")
+	assert.Nil(t, fp.newProgressWatchdogForAgent(context.Background(), pconfig.OptionsTypeGenerator, nil, &id),
+		"a generator chain must not be watched for target contact")
+
+	w := fp.newProgressWatchdogForAgent(context.Background(), pconfig.OptionsTypePentester, nil, &id)
+	require.NotNil(t, w, "a skipped chain must not prevent a later target-capable chain from building the observer")
+	assert.True(t, w.expectsTarget())
+
+	assert.Nil(t, fp.newProgressWatchdogForAgent(context.Background(), pconfig.OptionsTypeSearcher, nil, &id),
+		"a limited chain of an already watched target subtask is skipped too")
+	assert.Same(t, w, fp.newProgressWatchdogForAgent(context.Background(), pconfig.OptionsTypePrimaryAgent, nil, &id),
+		"target-capable chains share the persistent observer")
+}
+
+func TestProgressObserver_KeepsArtifactWatchdogForLimitedAgentsOnNonTargetSubtasks(t *testing.T) {
+	t.Parallel()
+
+	fp := newObserverFlowProvider(database.Subtask{
+		ID:          7,
+		Title:       "Setup tooling",
+		Description: "install the scripts",
+		Type:        sql.NullString{String: "setup", Valid: true},
+	})
+	id := int64(7)
+
+	w := fp.newProgressWatchdogForAgent(context.Background(), pconfig.OptionsTypeSearcher, nil, &id)
+	require.NotNil(t, w, "a non-target subtask keeps the artifact/output observer for a limited agent")
+	assert.False(t, w.expectsTarget())
+}
+
+func TestProgressObserver_BudgetAnchorStartsAtFirstObservation(t *testing.T) {
+	t.Parallel()
+
+	fp := newObserverFlowProvider(database.Subtask{
+		ID:            7,
+		Title:         "Research the target",
+		Description:   "probe 10.0.0.5",
+		Type:          sql.NullString{String: "research", Valid: true},
+		BudgetSeconds: sql.NullInt32{Int32: 60, Valid: true},
+		CreatedAt:     sql.NullTime{Time: time.Now().Add(-time.Hour), Valid: true},
+	})
+	id := int64(7)
+
+	w := fp.newProgressWatchdogForAgent(context.Background(), pconfig.OptionsTypePentester, nil, &id)
+	require.NotNil(t, w)
+	require.WithinDuration(t, time.Now(), w.anchor, time.Minute,
+		"the budget anchor is the first observation, not subtask creation")
+	require.False(t, w.budgetFired)
+
+	name, args := localCall(0)
+	assert.Equal(t, watchdogContinue, w.observe(name, args, time.Now().Add(time.Second)),
+		"a queue-waited subtask must not fire the budget trigger on its first call")
+	assert.False(t, w.budgetFired)
 }
 
 func TestProgressObserver_NonTargetSubtaskProgressesOnNewArtifact(t *testing.T) {
