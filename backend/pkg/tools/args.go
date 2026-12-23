@@ -3,6 +3,7 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -61,6 +62,7 @@ type SubtaskInfo struct {
 	BudgetSeconds Int64   `json:"budget_seconds,omitempty" jsonschema:"title=Planned time budget (seconds)" jsonschema_description:"Optional planned wall-clock allowance for this subtask, in seconds (e.g. 600 for 10 minutes). Omit when the task has no time budget."`
 	DependsOn     []int64 `json:"depends_on,omitempty" jsonschema:"title=Subtask dependencies" jsonschema_description:"Optional list of prerequisite subtask IDs that must finish before this subtask starts. Omit when there is no dependency; independent subtasks stay without dependencies so they can run in parallel."`
 	ParallelGroup string  `json:"parallel_group,omitempty" jsonschema:"title=Parallel group" jsonschema_description:"Optional label grouping independent subtasks that may run concurrently (for example 'recon-hosts'). Never put dependent subtasks in the same group."`
+	Unblocks      string  `json:"unblocks,omitempty" jsonschema:"title=Blocked track this credential unlocks" jsonschema_description:"Required for credential-access or cracking subtasks (credential-access type, or a task mentioning john, hashcat, hydra, medusa, brute-force, password cracking, crack the hash, hash cracking): name the blocked track this credential unlocks or the new hypothesis it tests. Empty for other subtasks."`
 }
 
 type SubtaskList struct {
@@ -91,6 +93,7 @@ type SubtaskOperation struct {
 	BudgetSeconds Int64                `json:"budget_seconds,omitempty" jsonschema:"title=Planned time budget (seconds)" jsonschema_description:"Optional planned wall-clock allowance in seconds (same meaning as SubtaskInfo.budget_seconds)."`
 	DependsOn     []int64              `json:"depends_on,omitempty" jsonschema:"title=Subtask dependencies" jsonschema_description:"Optional prerequisite subtask IDs (same meaning as SubtaskInfo.depends_on)."`
 	ParallelGroup string               `json:"parallel_group,omitempty" jsonschema:"title=Parallel group" jsonschema_description:"Optional parallel group label (same meaning as SubtaskInfo.parallel_group). For 'modify' set it to change it, leave empty to keep the existing value, use 'none' to clear it."`
+	Unblocks      string               `json:"unblocks,omitempty" jsonschema:"title=Blocked track this credential unlocks" jsonschema_description:"Required for credential-access or cracking operations (same meaning as SubtaskInfo.unblocks): name the blocked track the credential unlocks or the new hypothesis it tests. For 'add' set it when relevant; for 'modify' set it to change it, leave empty to keep the existing value, use 'none' to clear it."`
 }
 
 type SubtaskInfoPatch struct {
@@ -519,8 +522,8 @@ func (sp SubtaskPatch) Validate() error {
 			if op.ID == nil {
 				return fmt.Errorf("operation %d: modify requires id", i)
 			}
-			if op.Title == "" && op.Description == "" && op.Type == "" && len(op.Evidence) == 0 && op.BudgetSeconds == 0 && op.DependsOn == nil && op.ParallelGroup == "" {
-				return fmt.Errorf("operation %d: modify requires at least one field to change (title, description, type, evidence, budget_seconds, depends_on or parallel_group)", i)
+			if op.Title == "" && op.Description == "" && op.Type == "" && len(op.Evidence) == 0 && op.BudgetSeconds == 0 && op.DependsOn == nil && op.ParallelGroup == "" && op.Unblocks == "" {
+				return fmt.Errorf("operation %d: modify requires at least one field to change (title, description, type, evidence, budget_seconds, depends_on, parallel_group or unblocks)", i)
 			}
 		case SubtaskOpReorder:
 			if op.ID == nil {
@@ -537,6 +540,24 @@ func (sp SubtaskPatch) Validate() error {
 // operations the refiner may emit in one patch; larger deliverables are split
 // across refinement rounds.
 const MaxRefinerCodingAddsPerPatch = 1
+
+// credentialCrackingPattern recognizes cracking/brute-force subtasks by the
+// tools and actions they name, so the refiner cannot re-plan endless cracking
+// loops under a type other than credential-access.
+var credentialCrackingPattern = regexp.MustCompile(`(?i)(john|hashcat|hydra|medusa|brute-force|password cracking|crack the hash|hash cracking)`)
+
+// isCredentialAccessOp reports whether an add/modify operation introduces or
+// retypes a credential-access or cracking subtask that must state what it
+// unblocks (the blocked track it unlocks or the new hypothesis it tests).
+func (op SubtaskOperation) isCredentialAccessOp() bool {
+	if op.Op != SubtaskOpAdd && op.Op != SubtaskOpModify {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(op.Type), "credential-access") {
+		return true
+	}
+	return credentialCrackingPattern.MatchString(op.Title + " " + op.Description)
+}
 
 // ValidateRefiner validates a refiner patch and enforces the per-patch
 // operation bound; assistant plan patches are not subject to that bound.
@@ -556,6 +577,15 @@ func (sp SubtaskPatch) ValidateRefiner() error {
 	}
 	if codingAdds > MaxRefinerCodingAddsPerPatch {
 		return fmt.Errorf("patch adds %d coding/setup subtasks, maximum is %d; add one small artifact per refinement round", codingAdds, MaxRefinerCodingAddsPerPatch)
+	}
+	for i, op := range sp.Operations {
+		if !op.isCredentialAccessOp() {
+			continue
+		}
+		unblocks := strings.TrimSpace(op.Unblocks)
+		if unblocks == "" || strings.EqualFold(unblocks, SubtaskMetadataNone) {
+			return fmt.Errorf("operation %d: credential-access/cracking subtasks must state in unblocks the blocked track they unlock or the new hypothesis they test; do not re-plan standalone cracking without a concrete dependent step (offline cracking belongs to a background job)", i)
+		}
 	}
 
 	return sp.Validate()

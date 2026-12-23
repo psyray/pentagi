@@ -104,8 +104,8 @@ func applySubtaskOperations(
 				opLogger.Error(err.Error())
 				return nil, err
 			}
-			if op.Title == "" && op.Description == "" && op.Type == "" && len(op.Evidence) == 0 && op.BudgetSeconds == 0 && op.DependsOn == nil && op.ParallelGroup == "" {
-				err := fmt.Errorf("operation %d: modify operation requires at least one field to change (title, description, type, evidence, budget_seconds, depends_on or parallel_group)", i)
+			if op.Title == "" && op.Description == "" && op.Type == "" && len(op.Evidence) == 0 && op.BudgetSeconds == 0 && op.DependsOn == nil && op.ParallelGroup == "" && op.Unblocks == "" {
+				err := fmt.Errorf("operation %d: modify operation requires at least one field to change (title, description, type, evidence, budget_seconds, depends_on, parallel_group or unblocks)", i)
 				opLogger.Error(err.Error())
 				return nil, err
 			}
@@ -149,6 +149,14 @@ func applySubtaskOperations(
 					result[idx].ParallelGroup = ""
 				} else {
 					result[idx].ParallelGroup = op.ParallelGroup
+				}
+			}
+			// "none" clears the value; an empty field leaves the existing one untouched.
+			if op.Unblocks != "" {
+				if op.Unblocks == tools.SubtaskMetadataNone {
+					result[idx].Unblocks = ""
+				} else {
+					result[idx].Unblocks = op.Unblocks
 				}
 			}
 		}
@@ -211,6 +219,7 @@ func applySubtaskOperations(
 					BudgetSeconds: op.BudgetSeconds,
 					DependsOn:     op.DependsOn,
 					ParallelGroup: tools.NormalizeSubtaskMetadata(op.ParallelGroup),
+					Unblocks:      tools.NormalizeSubtaskMetadata(op.Unblocks),
 				},
 			}
 
@@ -396,6 +405,7 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch, nextN
 				BudgetSeconds: op.BudgetSeconds,
 				DependsOn:     op.DependsOn,
 				ParallelGroup: op.ParallelGroup,
+				Unblocks:      op.Unblocks,
 			})
 		case tools.SubtaskOpRemove:
 			if isEmptyID(op.ID) || !isPlannedID(op.ID) {
@@ -425,6 +435,7 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch, nextN
 					BudgetSeconds: op.BudgetSeconds,
 					DependsOn:     op.DependsOn,
 					ParallelGroup: op.ParallelGroup,
+					Unblocks:      op.Unblocks,
 				})
 			} else {
 				// Keep as MODIFY for existing IDs
@@ -440,6 +451,7 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch, nextN
 					BudgetSeconds: op.BudgetSeconds,
 					DependsOn:     op.DependsOn,
 					ParallelGroup: op.ParallelGroup,
+					Unblocks:      op.Unblocks,
 				})
 			}
 		case tools.SubtaskOpReorder:

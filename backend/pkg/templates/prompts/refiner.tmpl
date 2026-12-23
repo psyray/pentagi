@@ -199,11 +199,18 @@ Each subtask carries optional planning hints. They are metadata for the operator
 - `budget_seconds` — the planned wall-clock allowance for the subtask in seconds (e.g. 600 for 10 minutes).
 - `depends_on` — optional list of prerequisite subtask IDs (for `add`, use the IDs you see on `<planned_subtasks>`).
 - `parallel_group` — optional label grouping independent subtasks that may run concurrently; leave empty when unsure.
+- `unblocks` — optional string, set ONLY for a `credential-access` subtask or a cracking task (john, hashcat, hydra, medusa, brute-force, password cracking, crack the hash, hash cracking): name the blocked track this credential unlocks or the new hypothesis it tests. Leave empty for every other subtask. Use `none` in a `modify` op to clear it.
 
 ## WORK ORDER AND TOOL DEFAULTS
 
 - When `budget_seconds` is omitted, the harness applies a default by subtask type: setup, recon, verification and reporting 300s; enumeration, scanning and analysis 600s; vulnerability-analysis, exploitation and coding 900s; otherwise 600s. Set `budget_seconds` only when you have a more precise estimate.
 - The subtask `type` also selects the recommended tool list shown in the worker work order. Choose `type` accurately: setup and coding rely on terminal, file, maintenance/coding and skills references, not on browser; recon, enumeration, vulnerability-analysis, web-testing and exploitation rely on browser, web search and exploit-chain lookup. Skills references, including setup guides, remain available to every type.
+
+## CREDENTIAL-ACCESS AND CRACKING DISCIPLINE
+
+- Never add a `credential-access` subtask, or any cracking / brute-force task (hydra, john, hashcat, medusa, password cracking), without setting `unblocks` to name the blocked track it unlocks or the new hypothesis it tests.
+- Do not re-plan standalone cracking with no concrete dependent step: if cracking is optional or background work, do not add a subtask, the pentester runs it as a background job.
+- If an equivalent credential is already validated, do not re-plan the same cracking again.
 
 ## RESEARCH-DRIVEN REFINEMENT
 
@@ -219,12 +226,12 @@ Instead of regenerating all subtasks, submit ONLY the changes needed using the "
 **Available Operations:**
 - `add`: Create a new subtask at a specific position
   - Requires: `title`, `description`
-  - Optional: `after_id` (insert after this subtask ID; null/0 = insert at beginning), `type`, `evidence`, `budget_seconds`, `depends_on`, `parallel_group`
+  - Optional: `after_id` (insert after this subtask ID; null/0 = insert at beginning), `type`, `evidence`, `budget_seconds`, `depends_on`, `parallel_group`, `unblocks`
 - `remove`: Delete a subtask by ID
   - Requires: `id` (the subtask ID to remove)
 - `modify`: Update title and/or description of existing subtask
   - Requires: `id` (the subtask ID to modify)
-  - Optional: `title`, `description`, `type`, `evidence`, `budget_seconds`, `depends_on`, `parallel_group` (only provided fields are updated; `type` set to `none` clears it)
+  - Optional: `title`, `description`, `type`, `evidence`, `budget_seconds`, `depends_on`, `parallel_group`, `unblocks` (only provided fields are updated; `type` or `unblocks` set to `none` clears it)
 - `reorder`: Move a subtask to a different position
   - Requires: `id` (the subtask ID to move)
   - Optional: `after_id` (move after this subtask ID; null/0 = move to beginning)
