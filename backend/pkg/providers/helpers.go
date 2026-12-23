@@ -1501,11 +1501,14 @@ const (
 	watchdogContinue watchdogAction = iota
 	watchdogNudge
 	watchdogAdvisory
+	watchdogDeadEnd
 )
 
 const (
-	watchdogMaxNudges     = 3
-	watchdogMaxAdvisories = 3
+	watchdogMaxNudges        = 3
+	watchdogMaxAdvisories    = 3
+	watchdogMaxExtensions    = 2
+	watchdogMaxPollingStreak = 8
 )
 
 var (
@@ -1560,6 +1563,9 @@ type progressWatchdog struct {
 	requiredStallWindows  int
 	nudges                int
 	advisories            int
+	extensions            int
+	pollingStreak         int
+	deadEndPending        bool
 	toolCounts            map[string]int
 	lastPath              string
 	pathRepeats           int
@@ -1822,6 +1828,16 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 
 	polling := isPollingCommand(name, args)
 	if polling {
+		w.pollingStreak++
+	} else {
+		w.pollingStreak = 0
+	}
+	// A polled background job is legitimate work only up to a bounded streak.
+	// Past the threshold the call is treated like any other work so a job that
+	// keeps being polled without ever finishing still counts toward the stall.
+	effectivePolling := polling && w.pollingStreak <= watchdogMaxPollingStreak
+	pollingOverrun := polling && !effectivePolling
+	if effectivePolling {
 		w.sameToolCount = 0
 	} else if name == w.lastToolName {
 		w.sameToolCount++
@@ -1832,11 +1848,8 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 
 	if toolTouchesTarget(name, args, w.targets) {
 		w.contactSeen = true
-		w.callsSinceContact = 0
-		w.stallWindows = 0
+		w.markProgress()
 		w.lastPath = ""
-		w.pathRepeats = 0
-		w.sameToolCount = 0
 
 		return watchdogContinue
 	}
@@ -1844,14 +1857,18 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 	expectsTarget := w.expectsTarget()
 
 	newArtifact := false
-	if !polling {
+	if !effectivePolling {
 		if p := localArtifactPath(name, args); p != "" {
 			if p == w.lastPath {
 				w.pathRepeats++
 			} else {
 				w.lastPath = p
 				w.pathRepeats = 1
-				newArtifact = true
+				// A polled job past its streak is not a fresh artifact: it must keep
+				// counting toward the stall instead of re-arming progress.
+				if !pollingOverrun {
+					newArtifact = true
+				}
 			}
 		}
 	}
@@ -1859,9 +1876,8 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 	if !expectsTarget && newArtifact {
 		// For subtasks with no target interaction (setup/coding/reporting) a new
 		// local artifact is the deterministic progress signal.
-		w.callsSinceContact = 0
-		w.stallWindows = 0
-		w.sameToolCount = 0
+		w.markProgress()
+		w.pathRepeats = 1
 	} else {
 		w.callsSinceContact++
 	}
@@ -1882,12 +1898,16 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 
 			return watchdogContinue
 		}
-		w.lastTriggerReason = "stall"
+		if pollingOverrun {
+			w.lastTriggerReason = "polling"
+		} else {
+			w.lastTriggerReason = "stall"
+		}
 
 		return w.nextAction()
 	}
 
-	if !polling && w.lastPath != "" && w.pathRepeats >= w.repeatLimit {
+	if !effectivePolling && w.lastPath != "" && w.pathRepeats >= w.repeatLimit {
 		w.lastTriggerReason = "local_repeat"
 
 		return w.nextAction()
@@ -1904,9 +1924,15 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 
 // observeResult records a tool result fingerprint. For a subtask that does not
 // interact with a declared target, a genuinely new output is progress and
-// re-arms the stall window. Repeated identical output never counts.
+// re-arms the stall window. Repeated identical output never counts. Once the
+// polling streak is over the threshold the output is not trusted as progress
+// any more: a polled job that keeps changing its output would otherwise re-arm
+// the stall window forever.
 func (w *progressWatchdog) observeResult(_ string, result string) {
 	if w == nil || !w.enabled || w.expectsTarget() {
+		return
+	}
+	if w.pollingStreak > watchdogMaxPollingStreak {
 		return
 	}
 
@@ -1915,10 +1941,54 @@ func (w *progressWatchdog) observeResult(_ string, result string) {
 		return
 	}
 	w.lastOutputFingerprint = fingerprint
+	w.markProgress()
+}
+
+// markProgress resets the escalation counters after a genuinely new progress
+// signal: the agent moved forward, so the nudge/advisory budget starts over.
+// extensions is preserved, it bounds how many times the adviser may extend.
+func (w *progressWatchdog) markProgress() {
 	w.callsSinceContact = 0
 	w.stallWindows = 0
 	w.pathRepeats = 0
 	w.sameToolCount = 0
+	w.pollingStreak = 0
+	w.nudges = 0
+	w.advisories = 0
+	w.deadEndPending = false
+}
+
+// grantExtension grants a bounded extension after a watchdog adviser verdict of
+// PLAN or EXEC: the nudge and advisory budgets start over, up to
+// watchdogMaxExtensions times per subtask.
+func (w *progressWatchdog) grantExtension() bool {
+	if w == nil || w.extensions >= watchdogMaxExtensions {
+		return false
+	}
+	w.extensions++
+	w.nudges = 0
+	w.advisories = 0
+
+	return true
+}
+
+// markDeadEndPending signals the performer loop that the watchdog declared a
+// dead end and the chain must close gracefully.
+func (w *progressWatchdog) markDeadEndPending() {
+	if w == nil {
+		return
+	}
+	w.deadEndPending = true
+}
+
+// consumeDeadEndPending reports whether a dead end was requested and clears it.
+func (w *progressWatchdog) consumeDeadEndPending() bool {
+	if w == nil || !w.deadEndPending {
+		return false
+	}
+	w.deadEndPending = false
+
+	return true
 }
 
 func (w *progressWatchdog) nextAction() watchdogAction {
@@ -1939,13 +2009,30 @@ func (w *progressWatchdog) nextAction() watchdogAction {
 
 		return watchdogNudge
 	}
-	if !w.adviserEnabled || w.advisories >= watchdogMaxAdvisories {
-		return watchdogContinue
+	if w.adviserEnabled && w.advisories < watchdogMaxAdvisories {
+		w.advisories++
+
+		return watchdogAdvisory
 	}
 
-	w.advisories++
+	// Nudges and advisories are exhausted without progress: escalate to a dead
+	// end instead of continuing silently.
+	return watchdogDeadEnd
+}
 
-	return watchdogAdvisory
+// deadEndMessage tells the agent that the watchdog gave up on this approach and
+// asks for a graceful, evidence-preserving closure of the subtask.
+func (w *progressWatchdog) deadEndMessage() string {
+	elapsed := "unknown"
+	if !w.anchor.IsZero() {
+		elapsed = time.Since(w.anchor).Round(time.Second).String()
+	}
+
+	return fmt.Sprintf(`<progress_watchdog>
+No progress after the nudge and advisory budget (subtask type: %s, title: %q, calls total: %d, nudges: %d, advisories: %d, extensions: %d, elapsed: %s).
+Recent activity: %s.
+Stop now, preserve the evidence, and close this subtask as blocked, stating in one sentence why it is a dead end, or name a genuinely new hypothesis if one exists. Do not re-delegate the same approach.
+</progress_watchdog>`, w.typeOrUnspecified(), w.title, w.callsTotal, w.nudges, w.advisories, w.extensions, elapsed, w.recentSummary())
 }
 
 func (w *progressWatchdog) nudgeMessage(now time.Time) string {

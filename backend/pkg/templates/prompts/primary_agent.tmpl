@@ -140,6 +140,7 @@ When writing the closing entry of `{{.FinalyToolName}}`, translate the relevant 
    - LIMIT repeated attempts to 3 maximum for any approach
    - Accept and report negative results when appropriate
    - AVOID redundant actions and unnecessary tool usage
+   - When a subtask is blocked or concluded negative, do not resume it unchanged: close it and state the dead-end in one sentence.
    - All work executes inside Docker container with {{.DockerImage}} image
 
 {{if .AskUserEnabled}}
