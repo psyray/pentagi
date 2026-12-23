@@ -1513,6 +1513,9 @@ var (
 	watchdogURLHostRe   = regexp.MustCompile(`(?i)https?://([a-z0-9][a-z0-9.-]*\.[a-z]{2,})`)
 	watchdogHostRe      = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:htb|local|lan|internal|corp|cloud|com|net|org|io|fr|eu)\b`)
 	watchdogLocalPathRe = regexp.MustCompile(`(?:/work/[^\s"']+|[A-Za-z0-9_./-]+\.(?:py|sh|md|json|txt|tex|log|yaml|yml|toml))`)
+	// watchdogPollingCommandRe matches the local commands an agent legitimately
+	// runs while a detached scan finishes: process/PID checks and output polling.
+	watchdogPollingCommandRe = regexp.MustCompile(`(?i)(?:^|[|&;]\s*)(?:tail|ps|pgrep|pstree|jobs|wait|sleep|watch)(?:\s|$)|kill\s+-0\b|/proc/[0-9]+/`)
 )
 
 var watchdogNetworkTools = map[string]struct{}{
@@ -1553,6 +1556,8 @@ type progressWatchdog struct {
 
 	callsTotal            int
 	callsSinceContact     int
+	stallWindows          int
+	requiredStallWindows  int
 	nudges                int
 	advisories            int
 	toolCounts            map[string]int
@@ -1771,6 +1776,37 @@ func (w *progressWatchdog) expectsTarget() bool {
 	return subtaskExpectsTarget(w.subtaskType, w.targets)
 }
 
+// requiredStallWindowsCount returns how many consecutive stall windows must be
+// observed before the watchdog nudges. Zero (struct literal in tests) keeps the
+// historical one-window behaviour; production sets it from PROGRESS_STALL_WINDOWS.
+func (w *progressWatchdog) requiredStallWindowsCount() int {
+	if w.requiredStallWindows <= 0 {
+		return 1
+	}
+
+	return w.requiredStallWindows
+}
+
+// isPollingCommand reports whether a terminal call only checks a background job
+// or one of its output files. Such calls still count in the stall window (the
+// agent is not on the target) but must not trigger local_repeat or same_tool:
+// polling a detached scan is legitimate work.
+func isPollingCommand(name string, args []byte) bool {
+	if name != tools.TerminalToolName {
+		return false
+	}
+	if watchdogPollingCommandRe.MatchString(toolArgsText(args)) {
+		return true
+	}
+	p := localArtifactPath(name, args)
+	switch strings.ToLower(path.Ext(p)) {
+	case ".log", ".out":
+		return true
+	default:
+		return false
+	}
+}
+
 // observe records one tool call and reports the action the harness must take.
 // It performs no I/O and never returns an error: the observer is fail-open.
 func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watchdogAction {
@@ -1784,7 +1820,10 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 	}
 	w.toolCounts[name]++
 
-	if name == w.lastToolName {
+	polling := isPollingCommand(name, args)
+	if polling {
+		w.sameToolCount = 0
+	} else if name == w.lastToolName {
 		w.sameToolCount++
 	} else {
 		w.lastToolName = name
@@ -1794,6 +1833,7 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 	if toolTouchesTarget(name, args, w.targets) {
 		w.contactSeen = true
 		w.callsSinceContact = 0
+		w.stallWindows = 0
 		w.lastPath = ""
 		w.pathRepeats = 0
 		w.sameToolCount = 0
@@ -1804,13 +1844,15 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 	expectsTarget := w.expectsTarget()
 
 	newArtifact := false
-	if p := localArtifactPath(name, args); p != "" {
-		if p == w.lastPath {
-			w.pathRepeats++
-		} else {
-			w.lastPath = p
-			w.pathRepeats = 1
-			newArtifact = true
+	if !polling {
+		if p := localArtifactPath(name, args); p != "" {
+			if p == w.lastPath {
+				w.pathRepeats++
+			} else {
+				w.lastPath = p
+				w.pathRepeats = 1
+				newArtifact = true
+			}
 		}
 	}
 
@@ -1818,6 +1860,7 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 		// For subtasks with no target interaction (setup/coding/reporting) a new
 		// local artifact is the deterministic progress signal.
 		w.callsSinceContact = 0
+		w.stallWindows = 0
 		w.sameToolCount = 0
 	} else {
 		w.callsSinceContact++
@@ -1833,12 +1876,18 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 	}
 
 	if w.callsSinceContact >= clampWatchdogStall(w.stallCalls, w.callCap) {
+		w.stallWindows++
+		if w.stallWindows < w.requiredStallWindowsCount() {
+			w.callsSinceContact = 0
+
+			return watchdogContinue
+		}
 		w.lastTriggerReason = "stall"
 
 		return w.nextAction()
 	}
 
-	if w.lastPath != "" && w.pathRepeats >= w.repeatLimit {
+	if !polling && w.lastPath != "" && w.pathRepeats >= w.repeatLimit {
 		w.lastTriggerReason = "local_repeat"
 
 		return w.nextAction()
@@ -1867,6 +1916,7 @@ func (w *progressWatchdog) observeResult(_ string, result string) {
 	}
 	w.lastOutputFingerprint = fingerprint
 	w.callsSinceContact = 0
+	w.stallWindows = 0
 	w.pathRepeats = 0
 	w.sameToolCount = 0
 }
@@ -1876,6 +1926,7 @@ func (w *progressWatchdog) nextAction() watchdogAction {
 	w.lastTriggerPath = w.lastPath
 	w.lastTriggerRepeats = w.pathRepeats
 	w.callsSinceContact = 0
+	w.stallWindows = 0
 	w.pathRepeats = 0
 
 	if w.adviserEnabled && w.advisories < w.nudges && w.advisories < watchdogMaxAdvisories {
@@ -2095,18 +2146,19 @@ func (fp *flowProvider) newProgressWatchdog(ctx context.Context, taskID, subtask
 		}
 
 		watchdog := &progressWatchdog{
-			enabled:        true,
-			adviserEnabled: fp.progressAdviserEnabled,
-			title:          subtask.Title,
-			subtaskType:    subtaskType,
-			targets:        targets,
-			stallCalls:     stallThreshold(subtaskType, fp.progressStallCalls),
-			repeatLimit:    repeatLimit,
-			budgetFactor:   budgetFactor,
-			budgetSeconds:  budgetSeconds,
-			anchor:         anchor,
-			sameToolLimit:  sameToolLimit,
-			toolCounts:     map[string]int{},
+			enabled:              true,
+			adviserEnabled:       fp.progressAdviserEnabled,
+			title:                subtask.Title,
+			subtaskType:          subtaskType,
+			targets:              targets,
+			stallCalls:           stallThreshold(subtaskType, fp.progressStallCalls),
+			repeatLimit:          repeatLimit,
+			budgetFactor:         budgetFactor,
+			budgetSeconds:        budgetSeconds,
+			anchor:               anchor,
+			sameToolLimit:        sameToolLimit,
+			requiredStallWindows: fp.progressStallWindows,
+			toolCounts:           map[string]int{},
 		}
 
 		logrus.WithContext(ctx).WithFields(logrus.Fields{
