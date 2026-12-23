@@ -2,6 +2,7 @@ package providers
 
 import (
 	"database/sql"
+	"strings"
 	"testing"
 
 	"pentagi/pkg/database"
@@ -88,6 +89,43 @@ func TestSubtaskMetadataLine_ShowsDefaultsAndRecommendedTools(t *testing.T) {
 	line = subtaskMetadataLine(tools.SubtaskInfo{Type: "setup", BudgetSeconds: 180})
 	assert.Contains(t, line, "Budget: 180s")
 	assert.NotContains(t, line, "(default)")
+}
+
+func TestSubtaskMetadataLine_ShowsUnblocks(t *testing.T) {
+	t.Parallel()
+
+	line := subtaskMetadataLine(tools.SubtaskInfo{Type: "credential-access", Unblocks: "root via SSH"})
+	assert.Contains(t, line, "Unblocks: root via SSH")
+
+	line = subtaskMetadataLine(tools.SubtaskInfo{Title: "Scan ports", Type: "enumeration"})
+	assert.NotContains(t, line, "Unblocks:", "an empty unblocks stays out of the metadata line")
+
+	line = subtaskMetadataLine(tools.SubtaskInfo{Unblocks: tools.SubtaskMetadataNone})
+	assert.NotContains(t, line, "Unblocks:", "the none sentinel is not rendered")
+}
+
+func TestSubtasksRefinerTemplate_ShowsPersistedUnblocks(t *testing.T) {
+	t.Parallel()
+
+	prompter := templates.NewDefaultPrompter()
+	unblocks := sql.NullString{String: "root via SSH", Valid: true}
+	planned := []database.Subtask{{
+		ID: 11, Title: "Crack the hash", Description: "recover the password",
+		Type: database.StringToNullString("credential-access"), Unblocks: unblocks,
+	}}
+	completed := []database.Subtask{{
+		ID: 10, Title: "Crack the hash", Description: "recover the password",
+		Type: database.StringToNullString("credential-access"), Unblocks: unblocks,
+	}}
+	rendered, err := prompter.RenderTemplate(templates.PromptTypeSubtasksRefiner, map[string]any{
+		"Task":              database.Task{Input: "assess the target"},
+		"PlannedSubtasks":   refinerSubtaskViews(planned),
+		"CompletedSubtasks": refinerSubtaskViews(completed),
+	})
+	require.NoError(t, err)
+	assert.Contains(t, rendered, "<unblocks>root via SSH</unblocks>")
+	assert.GreaterOrEqual(t, strings.Count(rendered, "<unblocks>root via SSH</unblocks>"), 2,
+		"both the completed and the planned subtask render the persisted unblocks")
 }
 
 func TestRefinerSubtaskViews_CarryBudgetAndRecommendedTools(t *testing.T) {

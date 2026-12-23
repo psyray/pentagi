@@ -1335,6 +1335,7 @@ type Subtask struct {
 	BudgetSeconds sql.NullInt32  `json:"budget_seconds"`
 	DependsOn     []int64        `json:"depends_on"`
 	ParallelGroup sql.NullString `json:"parallel_group"`
+	Unblocks      sql.NullString `json:"unblocks"`
 }
 
 type Task struct {

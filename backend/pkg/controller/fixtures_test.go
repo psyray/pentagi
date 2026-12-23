@@ -1688,7 +1688,7 @@ func (q *generatorFakeQuerier) CreateSubtask(
 	subtask := database.Subtask{
 		ID: int64(len(q.subtasks) + 1), TaskID: arg.TaskID, Status: arg.Status,
 		Title: arg.Title, Description: arg.Description,
-		DependsOn: arg.DependsOn, ParallelGroup: arg.ParallelGroup,
+		DependsOn: arg.DependsOn, ParallelGroup: arg.ParallelGroup, Unblocks: arg.Unblocks,
 	}
 	if q.nextSubtaskID > 0 {
 		subtask.ID = q.nextSubtaskID
@@ -1728,6 +1728,7 @@ func (q *generatorFakeQuerier) UpdateSubtaskPlanning(
 			q.subtasks[i].BudgetSeconds = arg.BudgetSeconds
 			q.subtasks[i].DependsOn = arg.DependsOn
 			q.subtasks[i].ParallelGroup = arg.ParallelGroup
+			q.subtasks[i].Unblocks = arg.Unblocks
 
 			return q.subtasks[i], nil
 		}

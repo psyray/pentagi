@@ -201,7 +201,7 @@ Each subtask carries optional planning hints. They are metadata for the operator
 - `budget_seconds` — the planned wall-clock allowance for the subtask in seconds (e.g. 600 for 10 minutes).
 - `depends_on` — optional list of prerequisite subtask IDs (for `add`, use the IDs you see on `<planned_subtasks>`).
 - `parallel_group` — optional label grouping independent subtasks that may run concurrently; leave empty when unsure.
-- `unblocks` — optional string, set ONLY for a `credential-access` subtask or a cracking task (john, hashcat, hydra, medusa, brute-force, password cracking, crack the hash, hash cracking): name the blocked track this credential unlocks or the new hypothesis it tests. Leave empty for every other subtask. Use `none` in a `modify` op to clear it.
+- `unblocks` — optional string, set ONLY for a `credential-access` subtask or a cracking task (john, hashcat, hydra, medusa, brute-force, password cracking, crack the hash, hash cracking): name the blocked track this credential unlocks or the new hypothesis it tests. Leave empty for every other subtask. Use `none` in a `modify` op to clear it. A persisted value is shown as `<unblocks>` on a planned subtask: keep it unless your refinement changes the hypothesis.
 
 ## WORK ORDER AND TOOL DEFAULTS
 

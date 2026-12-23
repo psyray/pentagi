@@ -87,9 +87,10 @@ INSERT INTO subtasks (
   evidence,
   budget_seconds,
   depends_on,
-  parallel_group
+  parallel_group,
+  unblocks
 ) VALUES (
-  $1, $2, $3, $4, $5, $6, $7, $8, $9
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
 RETURNING *;
 
@@ -136,7 +137,8 @@ SET title = $2,
     evidence = $5,
     budget_seconds = $6,
     depends_on = $7,
-    parallel_group = $8
+    parallel_group = $8,
+    unblocks = $9
 WHERE id = $1
 RETURNING *;
 

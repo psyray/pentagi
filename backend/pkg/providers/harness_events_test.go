@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"pentagi/pkg/database"
+	"pentagi/pkg/tools"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -195,4 +198,116 @@ func TestAgentChainDepthContext(t *testing.T) {
 	assert.Equal(t, 0, agentChainDepth(ctx))
 	ctx = withAgentChainDepth(ctx, 2)
 	assert.Equal(t, 2, agentChainDepth(ctx))
+}
+
+func TestRefinerPatchRejectReason_ClassifiesFailureModes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "nil error is ok", err: nil, want: "ok"},
+		{
+			name: "missing unblocks",
+			err:  errors.New("operation 0: credential-access/cracking subtasks must state in unblocks the blocked track they unlock"),
+			want: "unblocks_missing",
+		},
+		{
+			name: "coding adds limit",
+			err:  errors.New("patch adds 2 coding/setup subtasks, maximum is 1; add one small artifact per refinement round"),
+			want: "coding_adds_limit",
+		},
+		{
+			name: "operations limit",
+			err:  errors.New("patch has 13 operations, maximum is 12; split the changes across refinement rounds"),
+			want: "operations_limit",
+		},
+		{
+			name: "empty modify",
+			err:  errors.New("operation 1: modify requires at least one field to change (title, description, type, evidence, budget_seconds, depends_on, parallel_group or unblocks)"),
+			want: "empty_modify",
+		},
+		{
+			name: "other validation error",
+			err:  errors.New("operation 2: add requires title"),
+			want: "invalid_patch",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, refinerPatchRejectReason(tt.err))
+		})
+	}
+}
+
+func TestRefinerPatchDetail_BuildsSchemaAndCountsCredentialOps(t *testing.T) {
+	t.Parallel()
+
+	patch := tools.SubtaskPatch{Operations: tools.SubtaskOperations{
+		{Op: tools.SubtaskOpAdd, Title: "Crack", Description: "recover the password", Type: "credential-access", Unblocks: "root via SSH"},
+		{Op: tools.SubtaskOpAdd, Title: "Crawl", Description: "map the web surface", Type: "enumeration"},
+	}}
+
+	detail := refinerPatchDetail(patch, true, "ok", nil)
+	assert.Equal(t, true, detail["accepted"])
+	assert.Equal(t, "ok", detail["reason"])
+	assert.Equal(t, 2, detail["operations"])
+	assert.Equal(t, 1, detail["credential_adds"])
+	assert.Equal(t, true, detail["unblocks_present"])
+	assert.Equal(t, 0, detail["unblocks_missing"])
+	assert.NotContains(t, detail, "error", "an accepted patch carries no error text")
+
+	missing := tools.SubtaskPatch{Operations: tools.SubtaskOperations{
+		{Op: tools.SubtaskOpAdd, Title: "Crack", Description: "hashcat attack", Type: "credential-access"},
+	}}
+	detail = refinerPatchDetail(missing, false, "unblocks_missing", errors.New("operation 0: must state in unblocks"))
+	assert.Equal(t, false, detail["accepted"])
+	assert.Equal(t, "unblocks_missing", detail["reason"])
+	assert.Equal(t, 1, detail["credential_adds"])
+	assert.Equal(t, false, detail["unblocks_present"])
+	assert.Equal(t, 1, detail["unblocks_missing"])
+	assert.Equal(t, "operation 0: must state in unblocks", detail["error"])
+}
+
+func TestRefinerPatchDetail_TruncatesLongErrorText(t *testing.T) {
+	t.Parallel()
+
+	detail := refinerPatchDetail(tools.SubtaskPatch{}, false, "parse_error", errors.New(strings.Repeat("x", maxRefinerPatchErrorRunes+50)))
+	msg, ok := detail["error"].(string)
+	require.True(t, ok)
+	assert.Len(t, msg, maxRefinerPatchErrorRunes+3, "the error text is capped and suffixed with an ellipsis")
+	assert.True(t, strings.HasSuffix(msg, "..."))
+}
+
+func TestRecordHarnessEvent_RefinerPatchPersistsDetail(t *testing.T) {
+	sink := &harnessEventFakeSink{}
+	fp := &flowProvider{flowID: 42, harnessEvents: sink}
+	taskID := int64(7)
+	patch := tools.SubtaskPatch{Operations: tools.SubtaskOperations{
+		{Op: tools.SubtaskOpAdd, Title: "Crack", Description: "recover the password", Type: "credential-access", Unblocks: "root via SSH"},
+	}}
+
+	fp.recordHarnessEvent(context.Background(), &taskID, nil, 0, "refiner", harnessEventRefinerPatch,
+		refinerPatchDetail(patch, true, "ok", nil))
+
+	require.Len(t, sink.events, 1)
+	ev := sink.events[0]
+	assert.Equal(t, harnessEventRefinerPatch, ev.EventType)
+	assert.Equal(t, "refiner", ev.AgentType)
+	assert.True(t, ev.TaskID.Valid)
+	assert.Equal(t, taskID, ev.TaskID.Int64)
+	assert.False(t, ev.SubtaskID.Valid, "a refiner patch is task-scoped, not subtask-scoped")
+
+	var detail map[string]any
+	require.NoError(t, json.Unmarshal(ev.Detail, &detail))
+	assert.Equal(t, true, detail["accepted"])
+	assert.Equal(t, "ok", detail["reason"])
+	assert.Equal(t, float64(1), detail["operations"])
+	assert.Equal(t, float64(1), detail["credential_adds"])
+	assert.Equal(t, true, detail["unblocks_present"])
+	assert.Equal(t, float64(0), detail["unblocks_missing"])
 }

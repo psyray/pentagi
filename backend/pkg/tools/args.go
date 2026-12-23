@@ -559,6 +559,33 @@ func (op SubtaskOperation) isCredentialAccessOp() bool {
 	return credentialCrackingPattern.MatchString(op.Title + " " + op.Description)
 }
 
+// statesUnblocks reports whether the operation names what it unblocks, which
+// the refiner requires for credential-access and cracking operations.
+func (op SubtaskOperation) statesUnblocks() bool {
+	unblocks := strings.TrimSpace(op.Unblocks)
+	return unblocks != "" && !strings.EqualFold(unblocks, SubtaskMetadataNone)
+}
+
+// CredentialOperationStats counts the credential-access or cracking add/modify
+// operations in a patch, how many of them state what they unblock and how many
+// do not. Operations of another kind are ignored and the three counts stay
+// zero for a patch without credential work.
+func (sp SubtaskPatch) CredentialOperationStats() (ops, withUnblocks, missing int) {
+	for _, op := range sp.Operations {
+		if !op.isCredentialAccessOp() {
+			continue
+		}
+		ops++
+		if op.statesUnblocks() {
+			withUnblocks++
+		} else {
+			missing++
+		}
+	}
+
+	return ops, withUnblocks, missing
+}
+
 // ValidateRefiner validates a refiner patch and enforces the per-patch
 // operation bound; assistant plan patches are not subject to that bound.
 func (sp SubtaskPatch) ValidateRefiner() error {
@@ -582,8 +609,7 @@ func (sp SubtaskPatch) ValidateRefiner() error {
 		if !op.isCredentialAccessOp() {
 			continue
 		}
-		unblocks := strings.TrimSpace(op.Unblocks)
-		if unblocks == "" || strings.EqualFold(unblocks, SubtaskMetadataNone) {
+		if !op.statesUnblocks() {
 			return fmt.Errorf("operation %d: credential-access/cracking subtasks must state in unblocks the blocked track they unlock or the new hypothesis they test; do not re-plan standalone cracking without a concrete dependent step (offline cracking belongs to a background job)", i)
 		}
 	}

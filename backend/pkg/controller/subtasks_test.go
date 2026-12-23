@@ -56,6 +56,52 @@ func TestSubtasks_GenerateSubtasks_ResolvesPositionDependencies(t *testing.T) {
 	assert.Equal(t, []int64{mid}, q.subtasks[2].DependsOn, "position 2 becomes the second real ID; 99 is dropped")
 }
 
+func TestSubtasks_GenerateSubtasks_PersistsUnblocks(t *testing.T) {
+	q := &generatorFakeQuerier{}
+	plan := []tools.SubtaskInfo{
+		{Title: "Crack the hash", Description: "recover the password", Type: "credential-access", Unblocks: "root via SSH"},
+		{Title: "Scan ports", Description: "map the surface", Type: "enumeration"},
+	}
+	stc := NewSubtaskController(&TaskContext{
+		TaskID:      5,
+		FlowContext: FlowContext{DB: q, Provider: generatorFakeProvider{plan: plan}},
+	})
+
+	require.NoError(t, stc.GenerateSubtasks(context.Background()))
+	require.Len(t, q.subtasks, 2)
+	assert.Equal(t, sql.NullString{String: "root via SSH", Valid: true}, q.subtasks[0].Unblocks)
+	assert.False(t, q.subtasks[1].Unblocks.Valid, "a subtask without unblocks stores NULL")
+}
+
+func TestSubtasks_RefineSubtasks_PersistsUnblocksOnUpdateAndCreate(t *testing.T) {
+	q := &generatorFakeQuerier{subtasks: []database.Subtask{
+		{ID: 10, Status: database.SubtaskStatusCreated, Title: "next",
+			Type:     database.StringToNullString("credential-access"),
+			Unblocks: database.StringToNullString("root via SSH")},
+	}}
+	provider := generatorFakeProvider{refinedPatches: []tools.SubtaskInfoPatch{
+		{ID: 10, SubtaskInfo: tools.SubtaskInfo{Title: "next updated", Description: "do it",
+			Type: "credential-access", Unblocks: "root via SSH"}},
+		{ID: 0, SubtaskInfo: tools.SubtaskInfo{Title: "crack admin hash", Description: "hashcat",
+			Type: "credential-access", Unblocks: "admin panel access"}},
+	}}
+	stc := NewSubtaskController(&TaskContext{
+		TaskID:      5,
+		FlowContext: FlowContext{DB: q, Provider: provider},
+	})
+
+	require.NoError(t, stc.RefineSubtasks(context.Background()))
+	require.Len(t, q.subtasks, 2)
+	byTitle := map[string]database.Subtask{}
+	for _, st := range q.subtasks {
+		byTitle[st.Title] = st
+	}
+	assert.Equal(t, sql.NullString{String: "root via SSH", Valid: true}, byTitle["next updated"].Unblocks,
+		"the updated subtask keeps its persisted unblocks")
+	assert.Equal(t, sql.NullString{String: "admin panel access", Valid: true}, byTitle["crack admin hash"].Unblocks,
+		"a refined add stores its unblocks")
+}
+
 func TestSubtasks_RefineSubtasks_RemapsDependenciesToRecreatedIDs(t *testing.T) {
 	q := &generatorFakeQuerier{subtasks: []database.Subtask{
 		{ID: 9, Status: database.SubtaskStatusFinished, Title: "done"},

@@ -683,6 +683,7 @@ func (ap *assistantProvider) patchAssistantFlowSubtasks(
 			BudgetSeconds: database.Int64ToNullInt32(int64(info.BudgetSeconds)),
 			DependsOn:     info.DependsOn,
 			ParallelGroup: database.StringToNullString(info.ParallelGroup),
+			Unblocks:      database.StringToNullString(info.Unblocks),
 		}); err != nil {
 			return fmt.Errorf("failed to create subtask %q for task %d: %w", info.Title, taskID, err)
 		}
