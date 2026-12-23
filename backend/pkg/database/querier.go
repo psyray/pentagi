@@ -87,6 +87,7 @@ type Querier interface {
 	DeleteReportSectionAttachments(ctx context.Context, arg DeleteReportSectionAttachmentsParams) error
 	DeleteReportTemplate(ctx context.Context, arg DeleteReportTemplateParams) error
 	DeleteSubtask(ctx context.Context, id int64) error
+	DeleteSubtaskState(ctx context.Context, subtaskID int64) error
 	DeleteSubtasks(ctx context.Context, ids []int64) error
 	DeleteUser(ctx context.Context, id int64) error
 	DeleteUserAPIToken(ctx context.Context, arg DeleteUserAPITokenParams) (ApiToken, error)
@@ -211,6 +212,7 @@ type Querier interface {
 	GetSubtaskPrimaryMsgChains(ctx context.Context, subtaskID sql.NullInt64) ([]Msgchain, error)
 	GetSubtaskScreenshots(ctx context.Context, subtaskID sql.NullInt64) ([]Screenshot, error)
 	GetSubtaskSearchLogs(ctx context.Context, subtaskID sql.NullInt64) ([]Searchlog, error)
+	GetSubtaskState(ctx context.Context, subtaskID int64) (SubtaskState, error)
 	GetSubtaskTermLogs(ctx context.Context, subtaskID sql.NullInt64) ([]Termlog, error)
 	GetSubtaskToolcalls(ctx context.Context, subtaskID sql.NullInt64) ([]Toolcall, error)
 	// Get total execution time and count of toolcalls for a specific subtask
@@ -451,6 +453,7 @@ type Querier interface {
 	UpdateUserProvider(ctx context.Context, arg UpdateUserProviderParams) (Provider, error)
 	UpdateUserRole(ctx context.Context, arg UpdateUserRoleParams) (User, error)
 	UpdateUserStatus(ctx context.Context, arg UpdateUserStatusParams) (User, error)
+	UpsertSubtaskState(ctx context.Context, arg UpsertSubtaskStateParams) (SubtaskState, error)
 	UpsertUserPreferences(ctx context.Context, arg UpsertUserPreferencesParams) (UserPreference, error)
 }
 
