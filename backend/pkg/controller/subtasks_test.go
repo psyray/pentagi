@@ -180,6 +180,59 @@ func TestSubtasks_SelectReadySubtasks_FillsFreeSlotsFromOtherParallelGroups(t *t
 	}
 }
 
+func TestSubtasks_SelectReadySubtasks_PrefersParallelGroupOverEarlierSequential(t *testing.T) {
+	g := sql.NullString{String: "recon-hosts", Valid: true}
+	plan := []database.Subtask{
+		{ID: 1, Status: database.SubtaskStatusCreated},
+		{ID: 2, Status: database.SubtaskStatusCreated, ParallelGroup: g},
+		{ID: 3, Status: database.SubtaskStatusCreated, ParallelGroup: g},
+	}
+
+	chosen := selectReadySubtasks(plan, 4)
+	require.Len(t, chosen, 2, "the ready parallel group runs even when a sequential subtask comes first")
+	assert.Equal(t, int64(2), chosen[0].ID)
+	assert.Equal(t, int64(3), chosen[1].ID)
+
+	plan[1].Status = database.SubtaskStatusFinished
+	plan[2].Status = database.SubtaskStatusFinished
+	chosen = selectReadySubtasks(plan, 4)
+	require.Len(t, chosen, 1, "once the parallel group is done the sequential subtask runs alone")
+	assert.Equal(t, int64(1), chosen[0].ID)
+}
+
+func TestSubtasks_AssignAutoParallelGroups(t *testing.T) {
+	plan := []tools.SubtaskInfo{
+		{Title: "recon a", Type: "recon"},
+		{Title: "recon b", Type: "enumeration"},
+		{Title: "setup", Type: "setup"},
+		{Title: "dependent", Type: "exploitation", DependsOn: []int64{1}},
+		{Title: "explicit", Type: "recon", ParallelGroup: "mine"},
+	}
+	assignAutoParallelGroups(plan)
+	assert.Equal(t, autoParallelGroup, plan[0].ParallelGroup)
+	assert.Equal(t, autoParallelGroup, plan[1].ParallelGroup)
+	assert.Empty(t, plan[2].ParallelGroup, "setup must stay sequential")
+	assert.Empty(t, plan[3].ParallelGroup, "a dependent subtask is not independent")
+	assert.Equal(t, "mine", plan[4].ParallelGroup, "an explicit group is preserved")
+
+	// A single independent subtask keeps its sequential default.
+	single := []tools.SubtaskInfo{{Title: "only one", Type: "recon"}}
+	assignAutoParallelGroups(single)
+	assert.Empty(t, single[0].ParallelGroup)
+}
+
+func TestSubtasks_AssignAutoParallelGroupsPatches(t *testing.T) {
+	plan := []tools.SubtaskInfoPatch{
+		{ID: 1, SubtaskInfo: tools.SubtaskInfo{Title: "a", Type: "recon"}},
+		{ID: 2, SubtaskInfo: tools.SubtaskInfo{Title: "b", Type: "web-testing"}},
+		{ID: 3, SubtaskInfo: tools.SubtaskInfo{Title: "code", Type: "coding"}},
+	}
+	assignAutoParallelGroupsPatches(plan)
+	assert.Equal(t, autoParallelGroup, plan[0].ParallelGroup)
+	assert.Equal(t, autoParallelGroup, plan[1].ParallelGroup)
+	assert.Empty(t, plan[2].ParallelGroup, "coding mutates the shared workspace and stays sequential")
+}
+
 func TestSubtasks_GenerateSubtasks_WritesNoMoreThanTheCeiling(t *testing.T) {
 	q := &generatorFakeQuerier{}
 	flowCtx := &FlowContext{
