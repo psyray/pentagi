@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"pentagi/pkg/config"
 	"pentagi/pkg/database"
@@ -26,6 +27,10 @@ type FlowContext struct {
 	FlowID  int64
 	TraceID string
 
+	// StartedAt is when the flow was created. The endgame uses it to measure
+	// the time left before the external wall-clock budget (FlowTimeBudgetMinutes).
+	StartedAt time.Time
+
 	Executor  tools.FlowToolsExecutor
 	Provider  providers.FlowProvider
 	Publisher subscriptions.FlowPublisher
@@ -33,6 +38,23 @@ type FlowContext struct {
 	TermLog    FlowTermLogWorker
 	MsgLog     FlowMsgLogWorker
 	Screenshot FlowScreenshotWorker
+}
+
+// endgameActive reports whether the flow has entered its endgame window: the
+// remaining time before the configured wall-clock budget is at or below the
+// endgame window. Disabled when no budget is configured (production default) or
+// when the flow start time is unknown.
+func (fc *FlowContext) endgameActive(now time.Time) bool {
+	if fc == nil || fc.Config == nil || fc.StartedAt.IsZero() || fc.Config.FlowTimeBudgetMinutes <= 0 {
+		return false
+	}
+	remaining := fc.StartedAt.Add(time.Duration(fc.Config.FlowTimeBudgetMinutes) * time.Minute).Sub(now)
+	window := time.Duration(fc.Config.FlowEndgameWindowMinutes) * time.Minute
+	if window <= 0 {
+		window = 15 * time.Minute
+	}
+
+	return remaining <= window
 }
 
 type TaskContext struct {
