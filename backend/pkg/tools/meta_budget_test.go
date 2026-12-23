@@ -246,6 +246,92 @@ func TestMetaBudget_HarnessAdviceBypassesFlowCap(t *testing.T) {
 	}
 }
 
+func TestMetaBudget_PerToolRefusalDoesNotConsumeFlow(t *testing.T) {
+	budget := testMetaBudget(map[string]int{SearchGuideToolName: 1, GraphitiSearchToolName: 10})
+	budget.flowLimit = 4
+	var calls atomic.Int32
+	next := func(context.Context, string, json.RawMessage) (string, error) {
+		calls.Add(1)
+		return "ok", nil
+	}
+
+	// One allowed call consumes the per-tool and flow allowance.
+	args := json.RawMessage(`{}`)
+	if _, err := budget.wrap(SearchGuideToolName, SearchGuideToolName, args, next)(context.Background(), SearchGuideToolName, args); err != nil {
+		t.Fatal(err)
+	}
+	// Several refusals by the per-tool cap must leave the flow allowance intact.
+	for i := 0; i < 10; i++ {
+		result, err := budget.wrap(SearchGuideToolName, SearchGuideToolName, args, next)(context.Background(), SearchGuideToolName, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(result, "Meta budget exhausted for search_guide") {
+			t.Fatalf("expected the per-tool refusal, got %q", result)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("only the first call must reach the handler, got %d", calls.Load())
+	}
+	if budget.flowCount != 1 {
+		t.Fatalf("refused per-tool calls must not consume the flow allowance, got %d", budget.flowCount)
+	}
+
+	// An unrelated meta tool must still be reachable.
+	graphitiArgs := json.RawMessage(`{"query":"recent"}`)
+	result, err := budget.wrap(GraphitiSearchToolName, GraphitiSearchToolName, graphitiArgs, next)(context.Background(), GraphitiSearchToolName, graphitiArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result, "ok") {
+		t.Fatalf("an unrelated meta tool must still run, got %q", result)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected the unrelated call to reach the handler, got %d", calls.Load())
+	}
+}
+
+func TestMetaBudget_FlowRefusalDoesNotConsumePerTool(t *testing.T) {
+	budget := testMetaBudget(map[string]int{AdviceToolName: 5})
+	budget.flowLimit = 1
+	var calls atomic.Int32
+	next := func(context.Context, string, json.RawMessage) (string, error) {
+		calls.Add(1)
+		return "ok", nil
+	}
+
+	first := json.RawMessage(`{"question":"first"}`)
+	if _, err := budget.wrap(AdviceToolName, AdviceToolName, first, next)(context.Background(), AdviceToolName, first); err != nil {
+		t.Fatal(err)
+	}
+	second := json.RawMessage(`{"question":"second"}`)
+	result, err := budget.wrap(AdviceToolName, AdviceToolName, second, next)(context.Background(), AdviceToolName, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result, "Meta budget exhausted for the flow") {
+		t.Fatalf("expected the flow refusal, got %q", result)
+	}
+	if budget.counts[AdviceToolName] != 1 {
+		t.Fatalf("a flow refusal must not consume the per-tool allowance, got %d", budget.counts[AdviceToolName])
+	}
+}
+
+func TestMetaBudget_NoticeOnLastAllowedCall(t *testing.T) {
+	budget := testMetaBudget(map[string]int{SearchInMemoryToolName: 1})
+	budget.flowLimit = 5
+	next := func(context.Context, string, json.RawMessage) (string, error) {
+		return "memory", nil
+	}
+	result, err := budget.wrap(SearchInMemoryToolName, SearchInMemoryToolName, nil, next)(context.Background(), SearchInMemoryToolName, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result, "meta budget notice") {
+		t.Fatalf("expected a pre-cap notice on the last allowed call, got %q", result)
+	}
+}
+
 func TestExecutor_Execute_AppliesMetaBudget(t *testing.T) {
 	obs.InitObserver(context.Background(), nil, nil, []logrus.Level{})
 	var runs atomic.Int32

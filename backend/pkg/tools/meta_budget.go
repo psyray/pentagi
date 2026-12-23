@@ -95,7 +95,12 @@ func newMetaBudget(cfg *config.Config) *metaBudget {
 }
 
 // overLimit counts one call and reports the first exhausted cap, if any. The
-// flow cap is checked first: once the aggregate is spent, no meta tool runs
+// caps are checked against the projected counters BEFORE consuming anything: a
+// call refused by a per-tool cap must not consume the flow allowance, and a call
+// refused by the flow cap must not consume a per-tool allowance. Otherwise a
+// saturated tool (e.g. search_guide) starves unrelated meta tools by draining
+// the aggregate budget on its own refusals.
+// The flow cap is reported first: once the aggregate is spent, no meta tool runs
 // anymore. A missing or non-positive limit means unlimited at that level.
 func (b *metaBudget) overLimit(name string) (metaLimit, bool) {
 	if b == nil {
@@ -104,22 +109,60 @@ func (b *metaBudget) overLimit(name string) (metaLimit, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	if _, tracked := metaFlowTools[name]; tracked {
-		b.flowCount++
-		if b.flowLimit > 0 && b.flowCount > b.flowLimit {
-			return metaLimit{scope: "flow", count: b.flowCount, limit: b.flowLimit}, true
-		}
+	_, tracked := metaFlowTools[name]
+	if tracked && b.flowLimit > 0 && b.flowCount >= b.flowLimit {
+		return metaLimit{scope: "flow", count: b.flowCount + 1, limit: b.flowLimit}, true
 	}
 
 	limit, ok := b.limits[name]
-	if !ok || limit <= 0 {
-		return metaLimit{}, false
+	if ok && limit > 0 && b.counts[name] >= limit {
+		return metaLimit{scope: name, count: b.counts[name] + 1, limit: limit}, true
 	}
-	b.counts[name]++
-	if b.counts[name] > limit {
-		return metaLimit{scope: name, count: b.counts[name], limit: limit}, true
+
+	if tracked {
+		b.flowCount++
+		if b.flowLimit > 0 && b.flowCount >= b.flowLimit {
+			logrus.WithFields(logrus.Fields{
+				"tool":       name,
+				"flow_count": b.flowCount,
+				"flow_limit": b.flowLimit,
+			}).Warn("meta flow budget reached, next meta call will be refused")
+		}
 	}
+	if ok && limit > 0 {
+		b.counts[name]++
+		if b.counts[name] >= limit {
+			logrus.WithFields(logrus.Fields{
+				"tool":  name,
+				"count": b.counts[name],
+				"limit": limit,
+			}).Warn("meta tool budget reached, next call will be refused")
+		}
+	}
+
 	return metaLimit{}, false
+}
+
+// budgetNotice returns a short warning when a call just reached a cap, so the
+// model is told before the next refusal instead of discovering it mid-task.
+// The caller appends it to the successful tool result.
+func (b *metaBudget) budgetNotice(name string) string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if _, tracked := metaFlowTools[name]; tracked && b.flowLimit > 0 && b.flowCount >= b.flowLimit {
+		return fmt.Sprintf("\n\n[meta budget notice: flow allowance spent (%d/%d), next meta call will be refused]",
+			b.flowCount, b.flowLimit)
+	}
+	if limit, ok := b.limits[name]; ok && limit > 0 && b.counts[name] >= limit {
+		return fmt.Sprintf("\n\n[meta budget notice: %s allowance spent (%d/%d), next call will be refused]",
+			name, b.counts[name], limit)
+	}
+
+	return ""
 }
 
 // adviceKey hashes the technical payload of an advice call. The engagement-log
@@ -203,6 +246,7 @@ func (b *metaBudget) wrap(name, obsName string, args json.RawMessage, next Execu
 			result, err := next(ctx, called, callArgs)
 			if err == nil {
 				b.rememberAdvice(key, result)
+				result += b.budgetNotice(name)
 			}
 			return result, err
 		}
@@ -211,6 +255,10 @@ func (b *metaBudget) wrap(name, obsName string, args json.RawMessage, next Execu
 		if limit, over := b.overLimit(name); over {
 			return exhausted(limit), nil
 		}
-		return next(ctx, called, callArgs)
+		result, err := next(ctx, called, callArgs)
+		if err == nil {
+			result += b.budgetNotice(name)
+		}
+		return result, err
 	}
 }
