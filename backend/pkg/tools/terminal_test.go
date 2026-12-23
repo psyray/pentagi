@@ -1240,6 +1240,35 @@ func terminalShortArchive(t *testing.T, name, body string, missing int) []byte {
 	return buf.Bytes()
 }
 
+func TestTerminal_ShouldAutoDetach(t *testing.T) {
+	cases := []struct {
+		name    string
+		command string
+		detach  bool
+		timeout time.Duration
+		want    bool
+	}{
+		{"long nmap blocking scan", "nmap -p- 10.0.0.1", false, 1205 * time.Second, true},
+		{"long ffuf scan", "ffuf -w words.txt -u http://10.0.0.1/FUZZ", false, 1205 * time.Second, true},
+		{"chained gobuster scan", "cd /work && gobuster dir -u http://10.0.0.1", false, 900 * time.Second, true},
+		{"short timeout stays blocking", "nmap -sV 10.0.0.1", false, 60 * time.Second, false},
+		{"already detached", "nmap -p- 10.0.0.1", true, 1205 * time.Second, false},
+		{"ordinary command stays blocking", "ls -la /work", false, 1205 * time.Second, false},
+		{"reading a scan log is not a scan", "cat /work/nmap.log", false, 1205 * time.Second, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, shouldAutoDetach(tc.command, tc.detach, tc.timeout))
+		})
+	}
+}
+
+func TestTerminal_AutoDetachOutputPath(t *testing.T) {
+	path := autoDetachOutputPath(time.Unix(1766500000, 0))
+	assert.True(t, strings.HasPrefix(path, "/work/auto-detach-"), "got %q", path)
+	assert.True(t, strings.HasSuffix(path, ".log"), "got %q", path)
+}
+
 // terminalLargeFileContent numbers every line and holds no NUL, so a lost or zeroed chunk shows.
 func terminalLargeFileContent(lines int) string {
 	var b strings.Builder

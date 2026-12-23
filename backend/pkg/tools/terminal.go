@@ -27,10 +27,36 @@ import (
 
 var errContainerNotOperational = errors.New("container runtime is not operational")
 
+// longRunningToolPattern matches the scan and cracking tools that routinely run
+// for minutes. Matching a token (not a substring) avoids detaching a wrapper such
+// as a `cat nmap.log`.
+var longRunningToolPattern = regexp.MustCompile(`(?i)(?:^|[\s;&|(/])(nmap|ffuf|gobuster|feroxbuster|dirb|dirsearch|wfuzz|nikto|masscan|hydra|medusa|sqlmap|nuclei|john|hashcat)(?:[\s;&|)]|$)`)
+
+// shouldAutoDetach reports whether a blocking terminal call must be started in
+// the background instead. A command that is already detached, or whose timeout
+// is within autoDetachThreshold, is left to the caller.
+func shouldAutoDetach(command string, detach bool, timeout time.Duration) bool {
+	if detach || timeout <= autoDetachThreshold {
+		return false
+	}
+
+	return longRunningToolPattern.MatchString(command)
+}
+
+// autoDetachOutputPath names the file an auto-detached command streams its output
+// to, so the agent can poll it with the file tool or tail.
+func autoDetachOutputPath(now time.Time) string {
+	return fmt.Sprintf("/work/auto-detach-%d.log", now.UnixNano())
+}
+
 const (
 	maxExplicitExecCommandTimeout = 3 * time.Hour
 	defaultExtraExecTimeout       = 5 * time.Second
 	defaultQuickCheckTimeout      = 500 * time.Millisecond
+	// autoDetachThreshold is the blocking timeout above which a known long-running
+	// scan command is moved to the background automatically. Campaign 58 lost
+	// ~19 minutes waiting on one blocking scan that never returned.
+	autoDetachThreshold = 120 * time.Second
 
 	// ANSI terminal color codes (aligned with PentAGI UI palette)
 	ansiColorInputCmd  = "\033[96m" // Bright Cyan - matches UI blue accents
@@ -147,7 +173,19 @@ func (t *terminal) Handle(ctx context.Context, name string, args json.RawMessage
 		if timeout > 0 {
 			timeout += defaultExtraExecTimeout
 		}
-		result, err := t.ExecCommand(ctx, action.Cwd, action.Input, action.Detach.Bool(), action.OutputFile, timeout)
+		detach := action.Detach.Bool()
+		outputFile := action.OutputFile
+		if shouldAutoDetach(action.Input, detach, timeout) {
+			detach = true
+			if outputFile == "" {
+				outputFile = autoDetachOutputPath(time.Now())
+			}
+			logger.WithFields(logrus.Fields{
+				"timeout":     timeout.String(),
+				"output_file": outputFile,
+			}).Info("auto-detaching long-running command")
+		}
+		result, err := t.ExecCommand(ctx, action.Cwd, action.Input, detach, outputFile, timeout)
 		return t.wrapCommandResult(ctx, args, name, result, err)
 	case FileToolName:
 		var action FileAction
@@ -323,6 +361,11 @@ func (t *terminal) ExecCommand(
 			}
 			return result.output, nil
 		case <-time.After(defaultQuickCheckTimeout):
+			if outputFile != "" {
+				return fmt.Sprintf("Command started in background with timeout %s (still running). "+
+					"Output is streamed to %s: poll it with the file tool or tail in a later call.",
+					timeout, outputFile), nil
+			}
 			return fmt.Sprintf("Command started in background with timeout %s (still running)", timeout), nil
 		}
 	}
