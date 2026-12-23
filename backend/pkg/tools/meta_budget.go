@@ -6,10 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
 	"pentagi/pkg/config"
+	"pentagi/pkg/ledger"
 
 	"github.com/sirupsen/logrus"
 )
@@ -70,11 +72,44 @@ var metaFlowTools = map[string]struct{}{
 	SearchEngagementsToolName: {},
 }
 
+// MetaFlowToolNames returns the meta tools counted against the flow aggregate
+// cap, in sorted order. It is the single source of truth a provider uses to
+// configure ledger.FlowConfig.MetaFlowTools.
+func MetaFlowToolNames() []string {
+	names := make([]string, 0, len(metaFlowTools))
+	for name := range metaFlowTools {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // metaLimit describes the cap that refused a call.
 type metaLimit struct {
 	scope string
 	count int
 	limit int
+}
+
+// metaLimitFromDecision converts a shared ledger decision into the local
+// metaLimit so refusal and notice messages share one formatting path.
+func metaLimitFromDecision(decision ledger.MetaDecision) metaLimit {
+	return metaLimit{scope: decision.Scope, count: decision.Count, limit: decision.Limit}
+}
+
+// metaNotice renders the pre-cap warning for a limit that has just been
+// reached. The flow notice wins when both levels hit their cap at once,
+// matching ledger.Flow.ConsumeMeta.
+func metaNotice(limit metaLimit) string {
+	if limit.scope == "" || limit.limit <= 0 {
+		return ""
+	}
+	if limit.scope == "flow" {
+		return fmt.Sprintf("\n\n[meta budget notice: flow allowance spent (%d/%d), next meta call will be refused]",
+			limit.count, limit.limit)
+	}
+	return fmt.Sprintf("\n\n[meta budget notice: %s allowance spent (%d/%d), next call will be refused]",
+		limit.scope, limit.count, limit.limit)
 }
 
 func newMetaBudget(cfg *config.Config) *metaBudget {
@@ -240,6 +275,20 @@ func (b *metaBudget) wrap(name, obsName string, args json.RawMessage, next Execu
 			if cached, ok := b.cachedAdvice(key); ok {
 				return cached + "\n\n[advice reused: identical technical payload, no new call]", nil
 			}
+			if flow := ledger.FlowFromContext(ctx); flow != nil && flow.MetaEnabled() {
+				decision := flow.ConsumeMeta(name)
+				if !decision.Allowed {
+					return exhausted(metaLimitFromDecision(decision)), nil
+				}
+				result, err := next(ctx, called, callArgs)
+				if err == nil {
+					b.rememberAdvice(key, result)
+					if decision.Reached {
+						result += metaNotice(metaLimitFromDecision(decision))
+					}
+				}
+				return result, err
+			}
 			if limit, over := b.overLimit(name); over {
 				return exhausted(limit), nil
 			}
@@ -252,6 +301,17 @@ func (b *metaBudget) wrap(name, obsName string, args json.RawMessage, next Execu
 		}
 	}
 	return func(ctx context.Context, called string, callArgs json.RawMessage) (string, error) {
+		if flow := ledger.FlowFromContext(ctx); flow != nil && flow.MetaEnabled() {
+			decision := flow.ConsumeMeta(name)
+			if !decision.Allowed {
+				return exhausted(metaLimitFromDecision(decision)), nil
+			}
+			result, err := next(ctx, called, callArgs)
+			if err == nil && decision.Reached {
+				result += metaNotice(metaLimitFromDecision(decision))
+			}
+			return result, err
+		}
 		if limit, over := b.overLimit(name); over {
 			return exhausted(limit), nil
 		}
