@@ -299,6 +299,10 @@ func (fp *flowProvider) performAgentChain(
 	if ledger == nil {
 		budgetDeadline = fp.subtaskBudgetDeadline(ctx, subtaskID)
 	}
+	// Overrun is measured for every subtask type, independently of the
+	// enforcement allowlist, and reported once as a metric (never a hard cut).
+	plannedOverrunSeconds := fp.plannedSubtaskBudgetSeconds(ctx, subtaskID)
+	fp.observeSubtaskOverrun(ctx, taskID, subtaskID, chainID, string(optAgentType), plannedOverrunSeconds)
 
 	forcedRecorded := map[string]bool{}
 	recordForced := func(reason string, detail map[string]any) {
@@ -317,6 +321,7 @@ func (fp *flowProvider) performAgentChain(
 		if ledger != nil {
 			ledger.RecordCall(string(optAgentType))
 		}
+		fp.observeSubtaskOverrun(ctx, taskID, subtaskID, chainID, string(optAgentType), plannedOverrunSeconds)
 		if iteration >= maxCallsLimit {
 			msg := fmt.Sprintf("agent chain exceeded maximum iterations (%d)", maxCallsLimit)
 			logger.WithField("iteration", iteration).Error(msg)

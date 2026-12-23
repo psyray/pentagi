@@ -214,6 +214,13 @@ type flowProvider struct {
 	closureMx     sync.Mutex
 	closureStates map[string]closureState
 
+	// Subtask overrun tracking: elapsed wall clock per subtask against its
+	// planned budget. Independent of the enforcement allowlist so exploitation
+	// and reporting overruns are reported as metrics, never as hard cuts.
+	subtaskOverrunMx       sync.Mutex
+	subtaskOverrunStart    map[int64]time.Time
+	subtaskOverrunRecorded map[int64]bool
+
 	// Harness control-loop events are persisted in harness_events so closure
 	// rejections, timings and observer escalations stay measurable. Nil disables
 	// the sink (unit tests).
