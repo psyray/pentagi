@@ -62,27 +62,6 @@ func (cd *closureDetector) persistState() {
 	}
 }
 
-func (fp *flowProvider) loadClosureState(key string) closureState {
-	fp.closureMx.Lock()
-	defer fp.closureMx.Unlock()
-
-	if fp.closureStates == nil {
-		return closureState{}
-	}
-
-	return fp.closureStates[key]
-}
-
-func (fp *flowProvider) saveClosureState(key string, state closureState) {
-	fp.closureMx.Lock()
-	defer fp.closureMx.Unlock()
-
-	if fp.closureStates == nil {
-		fp.closureStates = make(map[string]closureState)
-	}
-	fp.closureStates[key] = state
-}
-
 // solidEvidenceFromChain returns the most recent structured evidence carried by
 // a closing tool call (done, hack_result or code_result), when that evidence is
 // solid enough to accept the closure without an LLM critic.

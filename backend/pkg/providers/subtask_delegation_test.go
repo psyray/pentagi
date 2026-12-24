@@ -54,6 +54,21 @@ func TestWithLedgerExpiry_KeepsAHealthyLedgerAlive(t *testing.T) {
 	}
 }
 
+func TestWithLedgerExpiry_DelegationsDoNotMultiplyTheWindow(t *testing.T) {
+	t.Parallel()
+
+	ledger := newSubtaskLedgerAt(time.Hour, 6, time.Now())
+	deadline := ledger.Deadline()
+
+	for range 5 {
+		_, stop := withLedgerExpiry(context.Background(), ledger)
+		stop()
+	}
+
+	assert.Equal(t, deadline, ledger.Deadline(), "each delegation shares the parent window instead of starting a new one")
+	assert.Equal(t, time.Hour, ledger.Window())
+}
+
 // performerDelegationExecutor blocks until its context is cancelled and returns
 // the cancellation, the way a nested agent chain does when the parent expires.
 type performerDelegationExecutor struct {

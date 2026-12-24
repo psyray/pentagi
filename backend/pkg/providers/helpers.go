@@ -2145,42 +2145,6 @@ func formatWatchdogResponse(original, nudge string) string {
 	return original + "\n\n" + nudge
 }
 
-// progressObserverKey identifies the persistent progress observer of a subtask.
-func progressObserverKey(subtaskID int64) string {
-	return fmt.Sprintf("subtask-%d", subtaskID)
-}
-
-// subtaskObserver returns the progress observer of a subtask, building it once
-// and reusing it across chains of the same subtask so its stall window,
-// escalation counters and thresholds persist.
-func (fp *flowProvider) subtaskObserver(key string, build func() *progressWatchdog) *progressWatchdog {
-	fp.observerMx.Lock()
-	if fp.observers != nil {
-		if existing, ok := fp.observers[key]; ok {
-			fp.observerMx.Unlock()
-			return existing
-		}
-	}
-	fp.observerMx.Unlock()
-
-	observer := build()
-	if observer == nil {
-		return nil
-	}
-
-	fp.observerMx.Lock()
-	defer fp.observerMx.Unlock()
-	if fp.observers == nil {
-		fp.observers = make(map[string]*progressWatchdog)
-	}
-	if existing, ok := fp.observers[key]; ok {
-		return existing
-	}
-	fp.observers[key] = observer
-
-	return observer
-}
-
 // agentTargetCapable reports whether an agent type has terminal or browser
 // access and can therefore meaningfully contact a declared target. Limited
 // agents (searcher, generator, refiner, adviser, enricher, reporter, reflector,
@@ -2223,12 +2187,11 @@ func (fp *flowProvider) newProgressWatchdog(ctx context.Context, taskID, subtask
 // reporting subtasks (or plans with no target) are also observed, using
 // artifact/output progress instead of target contact.
 //
-// The target-contact watchdog is disabled for agents that cannot contact a
-// target (limited chains such as searcher, generator or refiner) when the
-// subtask expects one: their chain cap cannot reach a target probe and the
-// nudge would be noise. Non-target subtasks keep the artifact/output observer
-// for every agent. A skipped chain does not register an observer, so a later
-// target-capable chain of the same subtask still builds it.
+// The observer state is owned by the unified SubtaskLedger carried by ctx, not
+// by a provider map. The target-contact watchdog is disabled for agents that
+// cannot contact a target (limited chains such as searcher, generator or
+// refiner) when the subtask expects one. Non-target subtasks keep the
+// artifact/output observer for every agent.
 func (fp *flowProvider) newProgressWatchdogForAgent(
 	ctx context.Context,
 	agentType pconfig.ProviderOptionsType,
@@ -2238,17 +2201,15 @@ func (fp *flowProvider) newProgressWatchdogForAgent(
 		return nil
 	}
 
-	key := progressObserverKey(*subtaskID)
+	ledger := SubtaskLedgerFromContext(ctx)
+	if ledger != nil {
+		if existing := ledger.Observer(); existing != nil {
+			if !agentTargetCapable(agentType) && existing.expectsTarget() {
+				return nil
+			}
 
-	fp.observerMx.Lock()
-	existing := fp.observers[key]
-	fp.observerMx.Unlock()
-	if existing != nil {
-		if !agentTargetCapable(agentType) && existing.expectsTarget() {
-			return nil
+			return existing
 		}
-
-		return existing
 	}
 
 	subtask, err := fp.db.GetSubtask(ctx, *subtaskID)
@@ -2273,53 +2234,55 @@ func (fp *flowProvider) newProgressWatchdogForAgent(
 		return nil
 	}
 
-	return fp.subtaskObserver(key, func() *progressWatchdog {
-		budgetSeconds := 0
-		if subtask.BudgetSeconds.Valid {
-			budgetSeconds = int(subtask.BudgetSeconds.Int32)
-		}
-		// The budget window starts at the first observation, not at
-		// subtask.CreatedAt: a queued subtask (created long before its first
-		// chain) must not fire the budget trigger on its very first call.
-		anchor := time.Now()
-		repeatLimit := fp.progressLocalRepeatLimit
-		if repeatLimit <= 0 {
-			repeatLimit = 12
-		}
-		budgetFactor := fp.progressBudgetFactor
-		if budgetFactor <= 0 {
-			budgetFactor = 3
-		}
-		sameToolLimit := 0
-		if fp.cfg != nil && fp.cfg.ExecutionMonitorEnabled && fp.cfg.ExecutionMonitorSameToolLimit > 0 {
-			sameToolLimit = fp.cfg.ExecutionMonitorSameToolLimit
-		}
+	budgetSeconds := 0
+	if subtask.BudgetSeconds.Valid {
+		budgetSeconds = int(subtask.BudgetSeconds.Int32)
+	}
+	// The budget window starts at the first observation, not at
+	// subtask.CreatedAt: a queued subtask (created long before its first
+	// chain) must not fire the budget trigger on its very first call.
+	anchor := time.Now()
+	repeatLimit := fp.progressLocalRepeatLimit
+	if repeatLimit <= 0 {
+		repeatLimit = 12
+	}
+	budgetFactor := fp.progressBudgetFactor
+	if budgetFactor <= 0 {
+		budgetFactor = 3
+	}
+	sameToolLimit := 0
+	if fp.cfg != nil && fp.cfg.ExecutionMonitorEnabled && fp.cfg.ExecutionMonitorSameToolLimit > 0 {
+		sameToolLimit = fp.cfg.ExecutionMonitorSameToolLimit
+	}
 
-		watchdog := &progressWatchdog{
-			enabled:              true,
-			adviserEnabled:       fp.progressAdviserEnabled,
-			title:                subtask.Title,
-			subtaskType:          subtaskType,
-			targets:              targets,
-			stallCalls:           stallThreshold(subtaskType, fp.progressStallCalls),
-			repeatLimit:          repeatLimit,
-			budgetFactor:         budgetFactor,
-			budgetSeconds:        budgetSeconds,
-			anchor:               anchor,
-			sameToolLimit:        sameToolLimit,
-			requiredStallWindows: fp.progressStallWindows,
-			toolCounts:           map[string]int{},
-		}
+	watchdog := &progressWatchdog{
+		enabled:              true,
+		adviserEnabled:       fp.progressAdviserEnabled,
+		title:                subtask.Title,
+		subtaskType:          subtaskType,
+		targets:              targets,
+		stallCalls:           stallThreshold(subtaskType, fp.progressStallCalls),
+		repeatLimit:          repeatLimit,
+		budgetFactor:         budgetFactor,
+		budgetSeconds:        budgetSeconds,
+		anchor:               anchor,
+		sameToolLimit:        sameToolLimit,
+		requiredStallWindows: fp.progressStallWindows,
+		toolCounts:           map[string]int{},
+	}
 
-		logrus.WithContext(ctx).WithFields(logrus.Fields{
-			"subtask_id":   *subtaskID,
-			"subtask_type": subtaskType,
-			"targets":      targets,
-			"stall_calls":  watchdog.stallCalls,
-		}).Debug("progress watchdog enabled")
+	if ledger != nil {
+		ledger.SetObserver(watchdog)
+	}
 
-		return watchdog
-	})
+	logrus.WithContext(ctx).WithFields(logrus.Fields{
+		"subtask_id":   *subtaskID,
+		"subtask_type": subtaskType,
+		"targets":      targets,
+		"stall_calls":  watchdog.stallCalls,
+	}).Debug("progress watchdog enabled")
+
+	return watchdog
 }
 
 // getRecentMessages returns the last section messages from the chain

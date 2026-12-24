@@ -42,6 +42,10 @@ func newObserverFlowProvider(subtask database.Subtask) *flowProvider {
 	return fp
 }
 
+func newObserverLedgerContext() context.Context {
+	return withSubtaskLedger(context.Background(), newSubtaskLedgerAt(time.Hour, 0, time.Now()))
+}
+
 func TestProgressObserver_PersistsPerSubtask(t *testing.T) {
 	t.Parallel()
 
@@ -52,14 +56,15 @@ func TestProgressObserver_PersistsPerSubtask(t *testing.T) {
 		Type:        sql.NullString{String: "enumeration", Valid: true},
 	})
 	id := int64(7)
+	ctx := newObserverLedgerContext()
 
-	first := fp.newProgressWatchdog(context.Background(), nil, &id)
+	first := fp.newProgressWatchdog(ctx, nil, &id)
 	require.NotNil(t, first)
-	second := fp.newProgressWatchdog(context.Background(), nil, &id)
+	second := fp.newProgressWatchdog(ctx, nil, &id)
 	assert.Same(t, first, second, "the observer must persist across chains of the same subtask")
 
 	other := int64(8)
-	third := fp.newProgressWatchdog(context.Background(), nil, &other)
+	third := fp.newProgressWatchdog(newObserverLedgerContext(), nil, &other)
 	require.NotNil(t, third)
 	assert.NotSame(t, first, third, "a different subtask gets its own observer")
 
@@ -81,7 +86,7 @@ func TestProgressObserver_CoversNonTargetSubtasks(t *testing.T) {
 	})
 	id := int64(7)
 
-	w := fp.newProgressWatchdog(context.Background(), nil, &id)
+	w := fp.newProgressWatchdog(newObserverLedgerContext(), nil, &id)
 	require.NotNil(t, w, "a setup subtask is observed through artifact progress")
 	assert.False(t, w.expectsTarget())
 	assert.Equal(t, 20, w.sameToolLimit, "the execution monitor threshold feeds the unified observer")
@@ -124,19 +129,20 @@ func TestProgressObserver_SkipsTargetWatchdogForNonTargetCapableAgents(t *testin
 		Type:        sql.NullString{String: "research", Valid: true},
 	})
 	id := int64(7)
+	ctx := newObserverLedgerContext()
 
-	assert.Nil(t, fp.newProgressWatchdogForAgent(context.Background(), pconfig.OptionsTypeSearcher, nil, &id),
+	assert.Nil(t, fp.newProgressWatchdogForAgent(ctx, pconfig.OptionsTypeSearcher, nil, &id),
 		"a searcher chain must not be watched for target contact")
-	assert.Nil(t, fp.newProgressWatchdogForAgent(context.Background(), pconfig.OptionsTypeGenerator, nil, &id),
+	assert.Nil(t, fp.newProgressWatchdogForAgent(ctx, pconfig.OptionsTypeGenerator, nil, &id),
 		"a generator chain must not be watched for target contact")
 
-	w := fp.newProgressWatchdogForAgent(context.Background(), pconfig.OptionsTypePentester, nil, &id)
+	w := fp.newProgressWatchdogForAgent(ctx, pconfig.OptionsTypePentester, nil, &id)
 	require.NotNil(t, w, "a skipped chain must not prevent a later target-capable chain from building the observer")
 	assert.True(t, w.expectsTarget())
 
-	assert.Nil(t, fp.newProgressWatchdogForAgent(context.Background(), pconfig.OptionsTypeSearcher, nil, &id),
+	assert.Nil(t, fp.newProgressWatchdogForAgent(ctx, pconfig.OptionsTypeSearcher, nil, &id),
 		"a limited chain of an already watched target subtask is skipped too")
-	assert.Same(t, w, fp.newProgressWatchdogForAgent(context.Background(), pconfig.OptionsTypePrimaryAgent, nil, &id),
+	assert.Same(t, w, fp.newProgressWatchdogForAgent(ctx, pconfig.OptionsTypePrimaryAgent, nil, &id),
 		"target-capable chains share the persistent observer")
 }
 
@@ -151,7 +157,7 @@ func TestProgressObserver_KeepsArtifactWatchdogForLimitedAgentsOnNonTargetSubtas
 	})
 	id := int64(7)
 
-	w := fp.newProgressWatchdogForAgent(context.Background(), pconfig.OptionsTypeSearcher, nil, &id)
+	w := fp.newProgressWatchdogForAgent(newObserverLedgerContext(), pconfig.OptionsTypeSearcher, nil, &id)
 	require.NotNil(t, w, "a non-target subtask keeps the artifact/output observer for a limited agent")
 	assert.False(t, w.expectsTarget())
 }
@@ -169,7 +175,7 @@ func TestProgressObserver_BudgetAnchorStartsAtFirstObservation(t *testing.T) {
 	})
 	id := int64(7)
 
-	w := fp.newProgressWatchdogForAgent(context.Background(), pconfig.OptionsTypePentester, nil, &id)
+	w := fp.newProgressWatchdogForAgent(newObserverLedgerContext(), pconfig.OptionsTypePentester, nil, &id)
 	require.NotNil(t, w)
 	require.WithinDuration(t, time.Now(), w.anchor, time.Minute,
 		"the budget anchor is the first observation, not subtask creation")

@@ -212,6 +212,10 @@ func (fp *flowProvider) performAgentChain(
 
 	chainDepth := agentChainDepth(ctx)
 	ctx = withAgentChainDepth(ctx, chainDepth+1)
+	ctx = fp.withFlowLedger(ctx)
+	if SubtaskLedgerFromContext(ctx) == nil && subtaskID != nil {
+		ctx = fp.withSubtaskLedger(ctx, subtaskID)
+	}
 
 	var (
 		wantToStop        bool
@@ -281,9 +285,11 @@ func (fp *flowProvider) performAgentChain(
 		criticEnabled:  fp.closeVerifyCritic,
 		abortLimit:     fp.adviserAbortLimit,
 	}
-	closureKey := closureStateKey(taskID, subtaskID)
-	closureDet.restoreState(fp.loadClosureState(closureKey))
-	closureDet.onChange = func(state closureState) { fp.saveClosureState(closureKey, state) }
+	ledger := SubtaskLedgerFromContext(ctx)
+	if ledger != nil {
+		closureDet.restoreState(ledger.ClosureState())
+		closureDet.onChange = func(state closureState) { ledger.SaveClosureState(state) }
+	}
 
 	watchdog := fp.newProgressWatchdogForAgent(ctx, optAgentType, taskID, subtaskID)
 	if watchdog != nil {
@@ -294,11 +300,6 @@ func (fp *flowProvider) performAgentChain(
 		defer func() { watchdog.callCap = previousCallCap }()
 	}
 
-	ledger := SubtaskLedgerFromContext(ctx)
-	var budgetDeadline time.Time
-	if ledger == nil {
-		budgetDeadline = fp.subtaskBudgetDeadline(ctx, subtaskID)
-	}
 	// Overrun is measured for every subtask type, independently of the
 	// enforcement allowlist, and reported once as a metric (never a hard cut).
 	plannedOverrunSeconds := fp.plannedSubtaskBudgetSeconds(ctx, subtaskID)
@@ -325,6 +326,9 @@ func (fp *flowProvider) performAgentChain(
 	for iteration := 0; ; iteration++ {
 		if ledger != nil {
 			ledger.RecordCall(string(optAgentType))
+			// Project the flow's background jobs owned by this subtask into the
+			// ledger so the persisted state shows running, expired and done jobs.
+			fp.syncSubtaskJobs(ledger, taskID, subtaskID, false)
 		}
 		fp.observeSubtaskOverrun(ctx, taskID, subtaskID, chainID, string(optAgentType), plannedOverrunSeconds)
 		if iteration >= maxCallsLimit {
@@ -426,10 +430,17 @@ func (fp *flowProvider) performAgentChain(
 		closureForced := decision == closureForce
 		deadEndForced := watchdog != nil && watchdog.consumeDeadEndPending()
 		budgetForced := false
-		if ledger != nil {
-			budgetForced = ledger.Expired()
-		} else {
-			budgetForced = !budgetDeadline.IsZero() && time.Now().After(budgetDeadline)
+		budgetReason := ""
+		if ledger != nil && ledger.Enabled() {
+			now := time.Now()
+			switch {
+			case ledger.HardExpiredAt(now):
+				budgetForced = true
+				budgetReason = "hard"
+			case ledger.WindowExpiredAt(now):
+				budgetForced = true
+				budgetReason = "window"
+			}
 		}
 		var result *callResult
 		if abortForced || budgetForced || deadEndForced || closureForced || iteration >= maxCallsLimit-maxAgentShutdownIterations {
@@ -451,17 +462,29 @@ func (fp *flowProvider) performAgentChain(
 						"Stop now, preserve the evidence, and close this subtask as blocked, stating the contradiction in one sentence.",
 				}
 			} else if budgetForced {
-				budgetEnd := budgetDeadline
+				budgetEnd := time.Time{}
 				if ledger != nil {
 					budgetEnd = ledger.Deadline()
+					if ledger.MarkBudgetExpired() {
+						fp.recordHarnessEvent(ctx, taskID, subtaskID, chainID, string(optAgentType), harnessEventBudgetExpired, map[string]any{
+							"reason":           budgetReason,
+							"window_seconds":   int(ledger.Window().Seconds()),
+							"grace_deadline":   ledger.GraceDeadline().Format(time.RFC3339),
+							"hard_deadline":    ledger.HardDeadline().Format(time.RFC3339),
+							"calls":            ledger.Calls(),
+							"progress_signals": ledger.ProgressSignals(),
+						})
+					}
 				}
 				logger.WithFields(logrus.Fields{
 					"iteration":  iteration,
 					"budget_end": budgetEnd.Format(time.RFC3339),
+					"reason":     budgetReason,
 				}).Warn("subtask budget exceeded without progress, invoking reflector for graceful termination")
 				recordForced("budget", map[string]any{
 					"iteration":  iteration,
 					"budget_end": budgetEnd.Format(time.RFC3339),
+					"reason":     budgetReason,
 				})
 
 				result = &callResult{
@@ -622,7 +645,23 @@ func (fp *flowProvider) performAgentChain(
 			)
 
 			if err == nil && ledger != nil {
-				ledger.ObserveToolResult(funcName, response)
+				if progressed, signal := ledger.ObserveToolCall(funcName, json.RawMessage(toolCall.FunctionCall.Arguments), response); progressed {
+					fp.recordHarnessEvent(ctx, taskID, subtaskID, chainID, string(optAgentType), harnessEventProgressSignal, map[string]any{
+						"tool":        funcName,
+						"kind":        signal.Kind,
+						"class":       signal.Class,
+						"paths":       signal.Paths,
+						"sha256":      signal.SHA256,
+						"fingerprint": signal.Fingerprint[:min(16, len(signal.Fingerprint))],
+					})
+				}
+			}
+
+			if err == nil {
+				// Visibility only: note the listener ports and results files a
+				// tool references so the scheduler and capacity preflight can
+				// see the flow's claimed resources.
+				recordFlowClaims(ctx, taskID, subtaskID, funcName, json.RawMessage(toolCall.FunctionCall.Arguments), response)
 			}
 
 			if toolTypeMapping[funcName] != tools.AgentToolType {
@@ -1563,6 +1602,7 @@ func (fp *flowProvider) updateMsgChainUsage(
 	if price != nil {
 		usage.UpdateCost(price)
 	}
+	fp.recordLedgerUsage(ctx, usage)
 
 	_, err := fp.db.UpdateMsgChainUsage(ctx, database.UpdateMsgChainUsageParams{
 		UsageIn:         usage.Input,

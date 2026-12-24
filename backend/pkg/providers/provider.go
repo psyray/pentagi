@@ -18,6 +18,7 @@ import (
 	"pentagi/pkg/docker"
 	"pentagi/pkg/flowfiles"
 	"pentagi/pkg/graphiti"
+	ledgerpkg "pentagi/pkg/ledger"
 	obs "pentagi/pkg/observability"
 	"pentagi/pkg/observability/langfuse"
 	"pentagi/pkg/providers/embeddings"
@@ -104,6 +105,10 @@ type FlowProvider interface {
 	RefineSubtasks(ctx context.Context, taskID int64) ([]tools.SubtaskInfoPatch, error)
 	GetTaskResult(ctx context.Context, taskID int64) (*tools.TaskResult, error)
 
+	FlowLedger() *ledgerpkg.Flow
+	StartSubtaskLedger(ctx context.Context, taskID, subtaskID int64) (context.Context, error)
+	SaveSubtaskLedger(ctx context.Context, taskID, subtaskID int64)
+
 	PrepareAgentChain(ctx context.Context, taskID, subtaskID int64) (int64, error)
 	PerformAgentChain(ctx context.Context, taskID, subtaskID, msgChainID int64) (PerformResult, error)
 	PutInputToAgentChain(ctx context.Context, msgChainID int64, input string) error
@@ -140,6 +145,9 @@ type flowProvider struct {
 	mx *sync.RWMutex
 
 	cfg *config.Config
+	// flowLedger is the aggregated flow state (meta accounting, usage, jobs,
+	// claims, dead-end registry) shared by the scheduler and capacity preflight.
+	flowLedger *ledgerpkg.Flow
 
 	embedder       embeddings.Embedder
 	graphitiClient *graphiti.Client
@@ -209,17 +217,8 @@ type flowProvider struct {
 	closeVerifyCritic  bool
 	buildMonitor       executionMonitorBuilder
 
-	// Closure state is kept per subtask (not per chain), so close signals and
-	// critic verdicts survive a new chain of the same subtask.
-	closureMx     sync.Mutex
-	closureStates map[string]closureState
-
-	// Subtask overrun tracking: elapsed wall clock per subtask against its
-	// planned budget. Independent of the enforcement allowlist so exploitation
-	// and reporting overruns are reported as metrics, never as hard cuts.
-	subtaskOverrunMx       sync.Mutex
-	subtaskOverrunStart    map[int64]time.Time
-	subtaskOverrunRecorded map[int64]bool
+	// Closure, observer, overrun and enricher state of a subtask live in the
+	// unified SubtaskLedger carried by the context (see subtask_state.go).
 
 	// Harness control-loop events are persisted in harness_events so closure
 	// rejections, timings and observer escalations stay measurable. Nil disables
@@ -239,15 +238,8 @@ type flowProvider struct {
 
 	// Explicit context enrichment is opt-in and capped per subtask and per flow,
 	// so an agent cannot turn advice calls into an open-ended enricher loop.
-	enricherMx            sync.Mutex
-	enricherFlowCount     int
-	enricherSubtaskCounts map[string]int
-
-	// The progress observer is kept per subtask (not per chain), so its stall
-	// window, escalation counters and thresholds survive a new chain of the same
-	// subtask and are shared by its nested delegations.
-	observerMx sync.Mutex
-	observers  map[string]*progressWatchdog
+	enricherMx        sync.Mutex
+	enricherFlowCount int
 
 	clm *clmVerifier // nil unless CLM_VERIFIER_ENABLED; see clm_verifier.go
 

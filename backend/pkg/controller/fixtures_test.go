@@ -19,6 +19,7 @@ import (
 	"pentagi/pkg/graph/model"
 	"pentagi/pkg/graph/subscriptions"
 	"pentagi/pkg/graphiti"
+	ledgerpkg "pentagi/pkg/ledger"
 	"pentagi/pkg/providers"
 	"pentagi/pkg/providers/embeddings"
 	"pentagi/pkg/providers/provider"
@@ -1515,6 +1516,14 @@ func (p *agentFakeProvider) EnsureChainConsistency(ctx context.Context, _ int64)
 
 	return ctx.Err()
 }
+
+func (p *agentFakeProvider) StartSubtaskLedger(ctx context.Context, _, _ int64) (context.Context, error) {
+	return ctx, nil
+}
+
+func (p *agentFakeProvider) SaveSubtaskLedger(context.Context, int64, int64) {}
+
+func (p *agentFakeProvider) FlowLedger() *ledgerpkg.Flow { return nil }
 
 func (p *agentFakeProvider) PerformAgentChain(ctx context.Context, _, subtaskID, _ int64) (providers.PerformResult, error) {
 	if err := ctx.Err(); err != nil {

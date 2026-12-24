@@ -77,6 +77,58 @@ func (fp *flowProvider) collectBackgroundJobReports(taskID, subtaskID *int64) []
 	return fp.executor.CollectBackgroundJobReports(taskID, subtaskID)
 }
 
+// subtaskJobSnapshots projects the flow's background jobs owned by a subtask
+// into the unified ledger shape. A still-running job is marked abandoned when
+// the owning chain is ending so the persisted state never reads as if it were
+// still being awaited.
+func (fp *flowProvider) subtaskJobSnapshots(taskID, subtaskID *int64, abandoned bool) []SubtaskJobSnapshot {
+	if fp == nil || fp.executor == nil {
+		return nil
+	}
+
+	jobs := fp.executor.BackgroundJobsFor(taskID, subtaskID)
+	if len(jobs) == 0 {
+		return nil
+	}
+
+	snapshots := make([]SubtaskJobSnapshot, 0, len(jobs))
+	for _, job := range jobs {
+		state := "running"
+		switch {
+		case job.Expired:
+			state = "expired"
+		case job.Finished:
+			state = "done"
+		case abandoned:
+			state = "abandoned"
+		}
+		snapshots = append(snapshots, SubtaskJobSnapshot{
+			ID:         job.ID,
+			Kind:       string(job.Kind),
+			Command:    job.Command,
+			OutputFile: job.OutputFile,
+			TTL:        job.Timeout,
+			StartedAt:  job.StartedAt,
+			FinishedAt: job.FinishedAt,
+			Finished:   job.Finished,
+			Succeeded:  job.Succeeded,
+			Expired:    job.Expired,
+			State:      state,
+		})
+	}
+
+	return snapshots
+}
+
+// syncSubtaskJobs refreshes the ledger's jobs section from the flow registry.
+func (fp *flowProvider) syncSubtaskJobs(ledger *SubtaskLedger, taskID, subtaskID *int64, abandoned bool) {
+	if ledger == nil {
+		return
+	}
+
+	ledger.SetJobs(fp.subtaskJobSnapshots(taskID, subtaskID, abandoned))
+}
+
 // backgroundJobReportMessage renders a finished job as the human message the
 // harness injects into the agent chain a posteriori, so the agent reads the
 // result without polling the output file.

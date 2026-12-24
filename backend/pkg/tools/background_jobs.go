@@ -101,6 +101,7 @@ type BackgroundJob struct {
 	FinishedAt time.Time
 	Finished   bool
 	Succeeded  bool
+	Expired    bool
 	TailOutput string
 	TaskID     *int64
 	SubtaskID  *int64
@@ -118,6 +119,7 @@ type BackgroundJobReport struct {
 	OutputFile string
 	Duration   time.Duration
 	Succeeded  bool
+	Expired    bool
 	TailOutput string
 	TaskID     *int64
 	SubtaskID  *int64
@@ -130,10 +132,30 @@ type backgroundJobs struct {
 	mu     sync.Mutex
 	jobs   []*BackgroundJob
 	nextID int
+	now    func() time.Time
 }
 
 func newBackgroundJobs() *backgroundJobs {
-	return &backgroundJobs{}
+	return &backgroundJobs{now: time.Now}
+}
+
+// clock returns the registry's notion of now, defaulting to time.Now for a
+// zero-value registry.
+func (j *backgroundJobs) clock() time.Time {
+	if j == nil || j.now == nil {
+		return time.Now()
+	}
+
+	return j.now()
+}
+
+// expiredAt reports whether an unfinished job outlived its TTL.
+func (j *BackgroundJob) expiredAt(now time.Time) bool {
+	if j == nil || j.Timeout <= 0 {
+		return false
+	}
+
+	return !now.Before(j.StartedAt.Add(j.Timeout))
 }
 
 // classifyBackgroundJobKind labels cracking tools separately from scans. It
@@ -603,18 +625,31 @@ func (j *backgroundJobs) Finish(id, output string, succeeded bool, now time.Time
 // CollectReports returns the finished jobs owned by the requester that were not
 // reported yet and marks them reported, so each result is injected into the
 // owning agent chain exactly once. A job owned by another task/subtask stays
-// pending for its owner (nil matches only nil).
+// pending for its owner (nil matches only nil). An unfinished job whose TTL has
+// elapsed is settled here as a failed, expired report so a caller is never left
+// waiting on a job the OS timeout has already killed.
 func (j *backgroundJobs) CollectReports(taskID, subtaskID *int64) []BackgroundJobReport {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 
+	now := j.clock()
 	var reports []BackgroundJobReport
 	for _, job := range j.jobs {
-		if !job.Finished || job.Reported {
+		if job.Reported {
 			continue
 		}
 		if !sameBackgroundJobOwner(job.TaskID, taskID) || !sameBackgroundJobOwner(job.SubtaskID, subtaskID) {
 			continue
+		}
+
+		if !job.Finished {
+			if !job.expiredAt(now) {
+				continue
+			}
+			job.Finished = true
+			job.Succeeded = false
+			job.Expired = true
+			job.FinishedAt = now
 		}
 
 		job.Reported = true
@@ -629,6 +664,7 @@ func (j *backgroundJobs) CollectReports(taskID, subtaskID *int64) []BackgroundJo
 			OutputFile: job.OutputFile,
 			Duration:   duration,
 			Succeeded:  job.Succeeded,
+			Expired:    job.Expired,
 			TailOutput: job.TailOutput,
 			TaskID:     job.TaskID,
 			SubtaskID:  job.SubtaskID,
@@ -636,6 +672,28 @@ func (j *backgroundJobs) CollectReports(taskID, subtaskID *int64) []BackgroundJo
 	}
 
 	return reports
+}
+
+// OwnedBy returns snapshots of every job owned by the requester, finished or
+// not, marking a job whose TTL elapsed as expired. The registry is only read.
+func (j *backgroundJobs) OwnedBy(taskID, subtaskID *int64) []BackgroundJob {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	now := j.clock()
+	var owned []BackgroundJob
+	for _, job := range j.jobs {
+		if !sameBackgroundJobOwner(job.TaskID, taskID) || !sameBackgroundJobOwner(job.SubtaskID, subtaskID) {
+			continue
+		}
+		copy := *job
+		if !copy.Finished && copy.expiredAt(now) {
+			copy.Expired = true
+		}
+		owned = append(owned, copy)
+	}
+
+	return owned
 }
 
 // sameBackgroundJobOwner compares two optional owner ids by value, with nil

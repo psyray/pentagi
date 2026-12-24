@@ -136,6 +136,7 @@ func TestBackgroundJobs_FinishUnknownIDIsANoOp(t *testing.T) {
 func TestBackgroundJobs_CollectReportsReturnsEachFinishedJobOnce(t *testing.T) {
 	jobs := newBackgroundJobs()
 	started := time.Unix(1766500000, 0)
+	jobs.now = func() time.Time { return started }
 	first := jobs.Start("nmap -p- 10.0.0.1", "", time.Minute, nil, nil, started)
 	second := jobs.Start("hydra ssh://10.0.0.1", "", time.Minute, nil, nil, started)
 
@@ -153,6 +154,47 @@ func TestBackgroundJobs_CollectReportsReturnsEachFinishedJobOnce(t *testing.T) {
 	assert.Equal(t, second.ID, reports[0].ID)
 	assert.False(t, reports[0].Succeeded)
 	assert.Equal(t, 45*time.Second, reports[0].Duration)
+}
+
+func TestBackgroundJobs_CollectReportsSettlesAnExpiredJobOnce(t *testing.T) {
+	jobs := newBackgroundJobs()
+	started := time.Unix(1766500000, 0)
+	now := started
+	jobs.now = func() time.Time { return now }
+
+	job := jobs.Start("hashcat hash wl", "", time.Minute, nil, nil, started)
+
+	now = started.Add(30 * time.Second)
+	assert.Empty(t, jobs.CollectReports(nil, nil), "a running job within its TTL is not reported")
+
+	now = started.Add(2 * time.Minute)
+	reports := jobs.CollectReports(nil, nil)
+	require.Len(t, reports, 1)
+	assert.Equal(t, job.ID, reports[0].ID)
+	assert.True(t, reports[0].Expired)
+	assert.False(t, reports[0].Succeeded)
+	assert.Empty(t, jobs.CollectReports(nil, nil), "an expired job is reported once")
+}
+
+func TestBackgroundJobs_OwnedByReturnsAllOwnerJobsAndFlagsExpired(t *testing.T) {
+	jobs := newBackgroundJobs()
+	started := time.Unix(1766500000, 0)
+	now := started
+	jobs.now = func() time.Time { return now }
+
+	taskID, subtaskID := int64(7), int64(9)
+	owned := jobs.Start("nmap -p- 10.0.0.1", "", time.Minute, &taskID, &subtaskID, started)
+	jobs.Start("nmap -p- 10.0.0.2", "", time.Minute, &taskID, nil, started)
+
+	got := jobs.OwnedBy(&taskID, &subtaskID)
+	require.Len(t, got, 1)
+	assert.Equal(t, owned.ID, got[0].ID)
+	assert.False(t, got[0].Expired)
+
+	now = started.Add(2 * time.Minute)
+	got = jobs.OwnedBy(&taskID, &subtaskID)
+	require.Len(t, got, 1)
+	assert.True(t, got[0].Expired)
 }
 
 func TestBackgroundJobs_RunningListsUnfinishedJobs(t *testing.T) {
