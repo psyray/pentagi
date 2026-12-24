@@ -1338,6 +1338,12 @@ type Subtask struct {
 	Unblocks      sql.NullString `json:"unblocks"`
 }
 
+type SubtaskState struct {
+	SubtaskID int64           `json:"subtask_id"`
+	State     json.RawMessage `json:"state"`
+	UpdatedAt time.Time       `json:"updated_at"`
+}
+
 type Task struct {
 	ID        int64        `json:"id"`
 	Status    TaskStatus   `json:"status"`

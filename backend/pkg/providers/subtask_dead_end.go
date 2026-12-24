@@ -5,8 +5,48 @@ import (
 	"unicode/utf8"
 
 	"pentagi/pkg/database"
+	ledgerpkg "pentagi/pkg/ledger"
 	"pentagi/pkg/tools"
 )
+
+// seedTaskDeadEnds loads a task's failed subtasks into the flow ledger so the
+// refiner can detect a re-added hypothesis without re-reading the database on
+// every patch.
+func seedTaskDeadEnds(flow *ledgerpkg.Flow, taskID int64, all []database.Subtask) {
+	if flow == nil {
+		return
+	}
+
+	entries := make([]ledgerpkg.DeadEndEntry, 0, len(all))
+	for _, s := range all {
+		if s.Status != database.SubtaskStatusFailed {
+			continue
+		}
+		entries = append(entries, ledgerpkg.DeadEndEntry{Title: s.Title, Description: s.Description})
+	}
+
+	flow.SeedDeadEnds(taskID, entries)
+}
+
+// findDuplicateFailedAddInFlow reports whether the patch adds a subtask whose
+// normalized title and description match a dead end already recorded for the
+// task. It returns the stored title for the refusal message.
+func findDuplicateFailedAddInFlow(flow *ledgerpkg.Flow, taskID int64, patch tools.SubtaskPatch) (string, bool) {
+	if flow == nil {
+		return "", false
+	}
+
+	for _, op := range patch.Operations {
+		if op.Op != tools.SubtaskOpAdd {
+			continue
+		}
+		if title, ok := flow.FindDeadEnd(taskID, op.Title, op.Description); ok {
+			return title, true
+		}
+	}
+
+	return "", false
+}
 
 // minDuplicateFailedTitleRunes avoids matching titles short enough to collide
 // across unrelated subtasks.

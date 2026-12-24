@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"pentagi/pkg/database"
+	ledgerpkg "pentagi/pkg/ledger"
 	"pentagi/pkg/tools"
 
 	"github.com/stretchr/testify/assert"
@@ -85,4 +86,39 @@ func TestFindDuplicateFailedAdd(t *testing.T) {
 		_, dup := findDuplicateFailedAdd([]database.Subtask{failed}, patch)
 		assert.False(t, dup)
 	})
+}
+
+func TestSeedTaskDeadEndsAndFindInFlow(t *testing.T) {
+	t.Parallel()
+
+	const (
+		title = "Enumerate HTTP services on target"
+		desc  = "Run an nmap service scan against the target and record the open ports."
+	)
+
+	flow := ledgerpkg.NewFlow(ledgerpkg.FlowConfig{})
+	addOp := func(t, d string) tools.SubtaskPatch {
+		return tools.SubtaskPatch{Operations: tools.SubtaskOperations{
+			{Op: tools.SubtaskOpAdd, Title: t, Description: d},
+		}}
+	}
+	all := []database.Subtask{
+		{ID: 1, Status: database.SubtaskStatusFailed, Title: title, Description: desc},
+		{ID: 2, Status: database.SubtaskStatusFinished, Title: "Web enumeration", Description: "ffuf vhost scan"},
+	}
+	seedTaskDeadEnds(flow, 7, all)
+
+	if matched, dup := findDuplicateFailedAddInFlow(flow, 7, addOp(title, desc)); assert.True(t, dup) {
+		assert.Equal(t, title, matched)
+	}
+	_, dup := findDuplicateFailedAddInFlow(flow, 7, addOp("Use ffuf for vhost discovery instead", "a new hypothesis"))
+	assert.False(t, dup, "a different hypothesis is not a dead end")
+
+	_, dup = findDuplicateFailedAddInFlow(flow, 8, addOp(title, desc))
+	assert.False(t, dup, "the registry is scoped per task")
+
+	var nilFlow *ledgerpkg.Flow
+	assert.Nil(t, nilFlow)
+	_, dup = findDuplicateFailedAddInFlow(nilFlow, 7, addOp(title, desc))
+	assert.False(t, dup, "a nil flow ledger is safe")
 }

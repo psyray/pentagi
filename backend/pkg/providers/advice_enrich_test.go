@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"pentagi/pkg/database"
 	"pentagi/pkg/providers/provider"
@@ -67,17 +68,19 @@ func TestEnricherGuard_CapsPerSubtaskAndPerFlow(t *testing.T) {
 	subtask := int64(7)
 	longQuestion := strings.Repeat("q", enricherMinQuestionLength)
 
-	assert.False(t, fp.allowEnricher(&subtask, "short"), "a short question is never enriched")
-	assert.True(t, fp.allowEnricher(&subtask, longQuestion))
-	assert.True(t, fp.allowEnricher(&subtask, longQuestion))
-	assert.False(t, fp.allowEnricher(&subtask, longQuestion), "third enrichment of the same subtask is refused")
+	ctx := withSubtaskLedger(context.Background(), newSubtaskLedgerAt(time.Hour, 0, time.Now()))
+	assert.False(t, fp.allowEnricher(ctx, &subtask, "short"), "a short question is never enriched")
+	assert.True(t, fp.allowEnricher(ctx, &subtask, longQuestion))
+	assert.True(t, fp.allowEnricher(ctx, &subtask, longQuestion))
+	assert.False(t, fp.allowEnricher(ctx, &subtask, longQuestion), "third enrichment of the same subtask is refused")
 
 	other := int64(8)
-	assert.True(t, fp.allowEnricher(&other, longQuestion))
-	assert.True(t, fp.allowEnricher(nil, longQuestion))
-	assert.True(t, fp.allowEnricher(nil, longQuestion))
-	assert.True(t, fp.allowEnricher(nil, longQuestion))
-	assert.False(t, fp.allowEnricher(nil, longQuestion), "the seventh enrichment of the flow is refused")
+	otherCtx := withSubtaskLedger(context.Background(), newSubtaskLedgerAt(time.Hour, 0, time.Now()))
+	assert.True(t, fp.allowEnricher(otherCtx, &other, longQuestion))
+	assert.True(t, fp.allowEnricher(ctx, nil, longQuestion))
+	assert.True(t, fp.allowEnricher(ctx, nil, longQuestion))
+	assert.True(t, fp.allowEnricher(ctx, nil, longQuestion))
+	assert.False(t, fp.allowEnricher(ctx, nil, longQuestion), "the seventh enrichment of the flow is refused")
 }
 
 func TestEnricherGuard_HarnessAdviceMarker(t *testing.T) {

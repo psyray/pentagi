@@ -252,7 +252,7 @@ func (fp *flowProvider) GetAskAdviceHandler(ctx context.Context, taskID, subtask
 		}
 
 		var enriches string
-		if ask.Enrich.Bool() && !isHarnessAdvice(ctx) && fp.allowEnricher(subtaskID, ask.Question) {
+		if ask.Enrich.Bool() && !isHarnessAdvice(ctx) && fp.allowEnricher(ctx, subtaskID, ask.Question) {
 			var err error
 			enriches, err = enricherHandler(ctx, ask)
 			if err != nil {

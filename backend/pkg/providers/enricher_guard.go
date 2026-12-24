@@ -2,7 +2,6 @@ package providers
 
 import (
 	"context"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -35,8 +34,9 @@ func isHarnessAdvice(ctx context.Context) bool {
 
 // allowEnricher charges one explicit enrichment against the per-subtask and
 // per-flow caps. It refuses a question too short to need enrichment and any
-// call past either cap.
-func (fp *flowProvider) allowEnricher(subtaskID *int64, question string) bool {
+// call past either cap. The per-subtask count lives in the unified subtask
+// ledger (when attached); the per-flow count stays scoped to the flow provider.
+func (fp *flowProvider) allowEnricher(ctx context.Context, subtaskID *int64, question string) bool {
 	if utf8.RuneCountInString(strings.TrimSpace(question)) < enricherMinQuestionLength {
 		return false
 	}
@@ -48,14 +48,9 @@ func (fp *flowProvider) allowEnricher(subtaskID *int64, question string) bool {
 		return false
 	}
 	if subtaskID != nil {
-		if fp.enricherSubtaskCounts == nil {
-			fp.enricherSubtaskCounts = make(map[string]int)
-		}
-		key := strconv.FormatInt(*subtaskID, 10)
-		if fp.enricherSubtaskCounts[key] >= enricherSubtaskLimit {
+		if ledger := SubtaskLedgerFromContext(ctx); ledger != nil && !ledger.AllowEnricher(enricherSubtaskLimit) {
 			return false
 		}
-		fp.enricherSubtaskCounts[key]++
 	}
 	fp.enricherFlowCount++
 

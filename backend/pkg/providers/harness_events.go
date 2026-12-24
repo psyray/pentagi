@@ -29,7 +29,11 @@ const (
 	harnessEventDeadEnd            = "dead_end"
 	harnessEventBackgroundJobStart = "background_job_start"
 	harnessEventBackgroundJobDone  = "background_job_done"
-	harnessEventRefinerPatch       = "refiner_patch"
+
+	harnessEventLedgerSnapshot = "ledger_snapshot"
+	harnessEventBudgetExpired  = "budget_expired"
+	harnessEventProgressSignal = "progress_signal"
+	harnessEventRefinerPatch   = "refiner_patch"
 )
 
 // harnessEventSink is the narrow database contract of the harness

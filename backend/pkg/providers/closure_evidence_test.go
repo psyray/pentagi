@@ -2,6 +2,7 @@ package providers
 
 import (
 	"testing"
+	"time"
 
 	"pentagi/pkg/tools"
 
@@ -49,12 +50,12 @@ func TestClosureEvidence_SolidEvidenceFromChain(t *testing.T) {
 func TestClosureEvidence_StatePersistsPerSubtask(t *testing.T) {
 	t.Parallel()
 
-	fp := newFlowProvider()
 	subtask := int64(17)
 	key := closureStateKey(nil, &subtask)
 	state := closureState{CloseSignals: 2, CriticCalls: 1, LastRejection: "missing: proof"}
-	fp.saveClosureState(key, state)
-	assert.Equal(t, state, fp.loadClosureState(key))
+	ledger := newSubtaskLedgerAt(time.Hour, 0, time.Now())
+	ledger.SaveClosureState(state)
+	assert.Equal(t, state, ledger.ClosureState())
 
 	cd := &closureDetector{enabled: true}
 	cd.restoreState(state)

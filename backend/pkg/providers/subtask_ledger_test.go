@@ -23,6 +23,10 @@ func (q ledgerSubtaskQuerier) GetSubtask(context.Context, int64) (database.Subta
 	return q.subtask, nil
 }
 
+func (q ledgerSubtaskQuerier) GetSubtaskState(context.Context, int64) (database.SubtaskState, error) {
+	return database.SubtaskState{}, sql.ErrNoRows
+}
+
 func TestSubtaskLedger_ExpiresWithoutProgressAndRearmsOnProgress(t *testing.T) {
 	t.Parallel()
 
@@ -119,14 +123,101 @@ func TestSubtaskLedger_FlowProviderAttachesALedgerFromTheSubtaskType(t *testing.
 	require.NotNil(t, ledger)
 	assert.Equal(t, 900*time.Second, ledger.window, "coding keeps budget_seconds without multiplying")
 
-	// An uncovered type and a disabled budget attach nothing.
+	// An uncovered type still gets the unified state with enforcement disabled,
+	// and a disabled budget attaches a ledger with Enabled false.
 	fp.db = ledgerSubtaskQuerier{subtask: database.Subtask{
 		ID:   5,
 		Type: sql.NullString{String: "enumeration", Valid: true},
 	}}
 	fp.subtaskBudgetTypes = "setup"
-	assert.Nil(t, SubtaskLedgerFromContext(fp.withSubtaskLedger(context.Background(), &subtaskID)))
+	ledger = SubtaskLedgerFromContext(fp.withSubtaskLedger(context.Background(), &subtaskID))
+	require.NotNil(t, ledger)
+	assert.False(t, ledger.Enabled())
 	fp.subtaskBudgetTypes = "*"
 	fp.subtaskBudgetEnabled = false
-	assert.Nil(t, SubtaskLedgerFromContext(fp.withSubtaskLedger(context.Background(), &subtaskID)))
+	ledger = SubtaskLedgerFromContext(fp.withSubtaskLedger(context.Background(), &subtaskID))
+	require.NotNil(t, ledger)
+	assert.False(t, ledger.Enabled())
+}
+
+func TestSubtaskLedger_RearmWindowRespectsHardCapAndExpiry(t *testing.T) {
+	t.Parallel()
+
+	start := time.Unix(1000, 0)
+	ledger := newSubtaskLedgerAt(10*time.Second, 0, start)
+
+	// A stale lastProgress would expire on resume; rearming gives a fresh window.
+	resume := start.Add(5 * time.Minute)
+	require.True(t, ledger.WindowExpiredAt(resume))
+	require.True(t, ledger.HardExpiredAt(resume), "the hard cap is still passed")
+	ledger.RearmWindow(resume)
+	assert.True(t, ledger.HardExpiredAt(resume), "rearming never relaxes the hard cap")
+
+	// Within the hard cap, rearming restores the window.
+	inCap := start.Add(30 * time.Second)
+	ledger2 := newSubtaskLedgerAt(10*time.Second, 0, start)
+	require.True(t, ledger2.WindowExpiredAt(inCap))
+	ledger2.RearmWindow(inCap)
+	assert.False(t, ledger2.WindowExpiredAt(inCap.Add(time.Second)))
+	assert.True(t, ledger2.WindowExpiredAt(inCap.Add(11*time.Second)))
+
+	// A recorded budget expiry is never rearmed.
+	ledger2.MarkBudgetExpired()
+	ledger2.RearmWindow(inCap.Add(20 * time.Second))
+	assert.True(t, ledger2.BudgetExpired())
+	assert.True(t, ledger2.WindowExpiredAt(inCap.Add(20*time.Second)))
+}
+
+func TestSubtaskLedger_SnapshotRoundTripsJobs(t *testing.T) {
+	t.Parallel()
+
+	ledger := newSubtaskLedgerAt(10*time.Second, 0, time.Unix(1000, 0))
+	ledger.RecordCall("pentester")
+	ledger.RecordMeta()
+	ledger.SetJobs([]SubtaskJobSnapshot{
+		{
+			ID:         "bg-1",
+			Kind:       "scan",
+			Command:    "nmap -p- 10.0.0.1",
+			OutputFile: "/work/jobs/bg-1.log",
+			TTL:        time.Minute,
+			StartedAt:  time.Unix(1000, 0),
+			Finished:   true,
+			Succeeded:  true,
+			State:      "done",
+		},
+		{
+			ID:        "bg-2",
+			Kind:      "cracking",
+			StartedAt: time.Unix(1000, 0),
+			Expired:   true,
+			State:     "expired",
+		},
+		{
+			ID:        "bg-3",
+			Kind:      "scan",
+			StartedAt: time.Unix(1000, 0),
+			State:     "abandoned",
+		},
+	})
+	ledger.SetUnblocks("user.txt needs admin")
+	ledger.AddDeadEnd("password spray failed")
+
+	snapshot := ledger.Snapshot()
+	restored := newSubtaskLedgerFromSnapshot(snapshot, nil)
+
+	require.NotNil(t, restored)
+	assert.Equal(t, 1, restored.Calls())
+	assert.Equal(t, 1, restored.Meta())
+	assert.Equal(t, "user.txt needs admin", restored.Unblocks())
+	assert.Equal(t, []string{"password spray failed"}, restored.DeadEnds())
+
+	jobs := restored.Jobs()
+	require.Len(t, jobs, 3)
+	assert.Equal(t, "done", jobs[0].State)
+	assert.True(t, jobs[0].Finished)
+	assert.Equal(t, "expired", jobs[1].State)
+	assert.True(t, jobs[1].Expired)
+	assert.Equal(t, "abandoned", jobs[2].State)
+	assert.False(t, jobs[2].Finished)
 }

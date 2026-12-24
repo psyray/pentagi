@@ -228,6 +228,11 @@ func (stw *subtaskWorker) SetStatus(ctx context.Context, status database.Subtask
 	case database.SubtaskStatusFinished, database.SubtaskStatusFailed:
 		stw.completed = true
 		stw.waiting = false
+		if status == database.SubtaskStatusFailed {
+			if ledger := stw.subtaskCtx.Provider.FlowLedger(); ledger != nil {
+				ledger.RememberDeadEnd(stw.subtaskCtx.TaskID, stw.subtaskCtx.SubtaskTitle, stw.subtaskCtx.SubtaskDescription)
+			}
+		}
 		// statuses Finished and Failed will be produced by stack from Run function call
 	default:
 		// status Created is not possible to set by this call
@@ -363,6 +368,20 @@ func (stw *subtaskWorker) Run(ctx context.Context) error {
 		stw.handleInterrupting(err)
 		return fmt.Errorf("failed to ensure chain consistency for subtask %d: %w", subtaskID, err)
 	}
+
+	// Restore the unified subtask ledger (or start a fresh one) so budget,
+	// closure, jobs and usage state survive a worker restart. A failure to
+	// read the persisted snapshot must never block the run.
+	if ledgerCtx, errLedger := stw.subtaskCtx.Provider.StartSubtaskLedger(ctx, taskID, subtaskID); errLedger == nil && ledgerCtx != nil {
+		ctx = ledgerCtx
+	}
+	// Capture the ledger-bearing context for the deferred save: the error path
+	// below may reset ctx to context.Background() when the run is stopped, and
+	// the ledger must still be persisted from the original context.
+	saveCtx := ctx
+	defer func() {
+		stw.subtaskCtx.Provider.SaveSubtaskLedger(context.WithoutCancel(saveCtx), taskID, subtaskID)
+	}()
 
 	// Operator steers queued for this subtask are drained by performAgentChain
 	// at the start of every iteration, so they reach the model on its next turn.

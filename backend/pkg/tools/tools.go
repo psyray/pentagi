@@ -369,6 +369,9 @@ type FlowToolsExecutor interface {
 	// requester once so the provider can inject its output into the agent chain
 	// a posteriori. Jobs of other tasks/subtasks stay pending for their owner.
 	CollectBackgroundJobReports(taskID, subtaskID *int64) []BackgroundJobReport
+	// BackgroundJobsFor returns every job owned by the requester, finished or
+	// not, for projection into the unified subtask ledger.
+	BackgroundJobsFor(taskID, subtaskID *int64) []BackgroundJob
 
 	Prepare(ctx context.Context) error
 	Release(ctx context.Context) error
@@ -515,6 +518,14 @@ func (fte *flowToolsExecutor) CollectBackgroundJobReports(taskID, subtaskID *int
 	}
 
 	return fte.backgroundJobs.CollectReports(taskID, subtaskID)
+}
+
+func (fte *flowToolsExecutor) BackgroundJobsFor(taskID, subtaskID *int64) []BackgroundJob {
+	if fte == nil || fte.backgroundJobs == nil {
+		return nil
+	}
+
+	return fte.backgroundJobs.OwnedBy(taskID, subtaskID)
 }
 
 // activeSkillStore is the store the tools and the legacy aliases may read. A
