@@ -338,6 +338,13 @@ func (fp *flowProvider) performSubtasksRefiner(
 						refinerPatchDetail(subtaskPatch, false, "duplicate_failed", nil))
 					return "", fmt.Errorf("a subtask already failed with the same title and description (%q): that hypothesis was already tried. State a genuinely new hypothesis (change the title and description) or choose another planned track instead of re-adding it", title)
 				}
+				if unblocks, dup := findRepeatedCredentialUnblocks(flow, taskID, subtaskPatch); dup {
+					logger.WithField("unblocks", unblocks).
+						Warn("refiner attempted to re-add a credential hypothesis that already failed")
+					fp.recordHarnessEvent(ctx, &taskID, nil, 0, string(optAgentType), harnessEventRefinerPatch,
+						refinerPatchDetail(subtaskPatch, false, "duplicate_credential_unblocks", nil))
+					return "", fmt.Errorf("a credential-access subtask already failed for the same unblocks hypothesis (%q): do not re-plan the same credential attack; state a different blocked track or pivot to another discovery vector (application logic, exposed files, default/anonymous services, vhost/subdomain, version to CVE)", unblocks)
+				}
 			} else if fp.db != nil {
 				if all, err := fp.db.GetTaskSubtasks(ctx, taskID); err != nil {
 					logger.WithError(err).Debug("could not load task subtasks for the duplicate failed check")

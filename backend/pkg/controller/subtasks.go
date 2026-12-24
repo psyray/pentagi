@@ -415,10 +415,27 @@ func isAutoParallelEligible(subtaskType string) bool {
 	}
 }
 
+// isSetupSubtaskType reports whether a subtask is the setup prerequisite of the
+// plan. A setup subtask is sequential, so the auto parallel group must depend on
+// it to avoid running before the workspace is prepared.
+func isSetupSubtaskType(subtaskType string) bool {
+	return strings.ToLower(strings.TrimSpace(subtaskType)) == "setup"
+}
+
 // assignAutoParallelGroups groups the independent subtasks of a generated plan
 // that carry neither a dependency nor an explicit parallel group. A plan with
-// fewer than two such subtasks is left untouched.
+// fewer than two such subtasks is left untouched. When the plan contains a setup
+// subtask, every grouped subtask also depends on it so the auto parallel group
+// cannot starve it.
 func assignAutoParallelGroups(plan []tools.SubtaskInfo) {
+	setupPos := 0
+	for i := range plan {
+		if isSetupSubtaskType(plan[i].Type) {
+			setupPos = i + 1
+			break
+		}
+	}
+
 	candidates := make([]int, 0, len(plan))
 	for i := range plan {
 		if len(plan[i].DependsOn) > 0 || plan[i].ParallelGroup != "" {
@@ -434,13 +451,26 @@ func assignAutoParallelGroups(plan []tools.SubtaskInfo) {
 	}
 	for _, i := range candidates {
 		plan[i].ParallelGroup = autoParallelGroup
+		if setupPos > 0 && !slices.Contains(plan[i].DependsOn, int64(setupPos)) {
+			plan[i].DependsOn = append(plan[i].DependsOn, int64(setupPos))
+		}
 	}
 }
 
 // assignAutoParallelGroupsPatches is the refinement counterpart: it groups the
 // independent planned subtasks of the refined plan (existing or freshly added)
-// that still have no dependency and no parallel group.
+// that still have no dependency and no parallel group. Patch dependencies are
+// real or predicted IDs, so the setup prerequisite is captured by its ID, not by
+// its plan position.
 func assignAutoParallelGroupsPatches(plan []tools.SubtaskInfoPatch) {
+	var setupID int64
+	for i := range plan {
+		if isSetupSubtaskType(plan[i].Type) {
+			setupID = plan[i].ID
+			break
+		}
+	}
+
 	candidates := make([]int, 0, len(plan))
 	for i := range plan {
 		if len(plan[i].DependsOn) > 0 || plan[i].ParallelGroup != "" {
@@ -456,6 +486,9 @@ func assignAutoParallelGroupsPatches(plan []tools.SubtaskInfoPatch) {
 	}
 	for _, i := range candidates {
 		plan[i].ParallelGroup = autoParallelGroup
+		if setupID != 0 && !slices.Contains(plan[i].DependsOn, setupID) {
+			plan[i].DependsOn = append(plan[i].DependsOn, setupID)
+		}
 	}
 }
 

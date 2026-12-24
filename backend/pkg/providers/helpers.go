@@ -1522,6 +1522,11 @@ var (
 	// watchdogPollingCommandRe matches the local commands an agent legitimately
 	// runs while a detached scan finishes: process/PID checks and output polling.
 	watchdogPollingCommandRe = regexp.MustCompile(`(?i)(?:^|[|&;]\s*)(?:tail|ps|pgrep|pstree|jobs|wait|sleep|watch)(?:\s|$)|kill\s+-0\b|/proc/[0-9]+/`)
+	// watchdogCredentialAttackRe matches command lines that run a
+	// credential-attack or password-cracking tool. Content-discovery wordlist
+	// tools (ffuf, gobuster, wfuzz) and plain -w flags are deliberately excluded:
+	// they are discovery, not credential attacks.
+	watchdogCredentialAttackRe = regexp.MustCompile(`(?i)\b(hydra|medusa|ncrack|crowbar|patator|hashcat|john|flask-unsign|kerbrute)\b`)
 )
 
 var watchdogNetworkTools = map[string]struct{}{
@@ -1559,6 +1564,9 @@ type progressWatchdog struct {
 	// sameToolLimit (from the execution monitor config) triggers a review when
 	// the same tool repeats without target progress.
 	sameToolLimit int
+	// credentialAttackLimit triggers a pivot nudge after this many consecutive
+	// credential-attack tool calls; 0 disables the detector.
+	credentialAttackLimit int
 
 	callsTotal            int
 	callsSinceContact     int
@@ -1581,6 +1589,7 @@ type progressWatchdog struct {
 	lastTriggerReason     string
 	budgetFired           bool
 	contactSeen           bool
+	credentialAttackCount int
 }
 
 // extractTargets pulls IPv4 addresses, URL hosts and known hostnames out of the
@@ -1816,6 +1825,17 @@ func isPollingCommand(name string, args []byte) bool {
 	}
 }
 
+// isCredentialAttackCommand reports whether a terminal call runs a
+// credential-attack or password-cracking tool. Such calls count toward a
+// streak that pushes the agent to pivot to discovery instead of brute-forcing.
+func isCredentialAttackCommand(name string, args []byte) bool {
+	if name != tools.TerminalToolName {
+		return false
+	}
+
+	return watchdogCredentialAttackRe.MatchString(toolArgsText(args))
+}
+
 // observe records one tool call and reports the action the harness must take.
 // It performs no I/O and never returns an error: the observer is fail-open.
 func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watchdogAction {
@@ -1849,7 +1869,12 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 		w.sameToolCount = 1
 	}
 
-	if toolTouchesTarget(name, args, w.targets) {
+	credentialAttack := isCredentialAttackCommand(name, args)
+	if credentialAttack {
+		w.credentialAttackCount++
+	}
+
+	if !credentialAttack && toolTouchesTarget(name, args, w.targets) {
 		w.contactSeen = true
 		w.markProgress()
 		w.lastPath = ""
@@ -1892,6 +1917,12 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 
 			return w.nextAction()
 		}
+	}
+
+	if w.credentialAttackLimit > 0 && w.credentialAttackCount >= w.credentialAttackLimit {
+		w.lastTriggerReason = "credential_attack"
+
+		return w.nextAction()
 	}
 
 	if w.callsSinceContact >= clampWatchdogStall(w.stallCalls, w.callCap) {
@@ -1959,6 +1990,7 @@ func (w *progressWatchdog) markProgress() {
 	w.nudges = 0
 	w.advisories = 0
 	w.deadEndPending = false
+	w.credentialAttackCount = 0
 }
 
 // grantExtension grants a bounded extension after a watchdog adviser verdict of
@@ -2001,6 +2033,7 @@ func (w *progressWatchdog) nextAction() watchdogAction {
 	w.callsSinceContact = 0
 	w.stallWindows = 0
 	w.pathRepeats = 0
+	w.credentialAttackCount = 0
 
 	if w.adviserEnabled && w.advisories < w.nudges && w.advisories < watchdogMaxAdvisories {
 		w.advisories++
@@ -2052,6 +2085,7 @@ func (w *progressWatchdog) nudgeMessage(now time.Time) string {
 		targets = targets[:3]
 	}
 	reason := ""
+	pivotGuidance := ""
 	switch w.lastTriggerReason {
 	case "budget":
 		reason = fmt.Sprintf(" (planned budget %s exceeded)", budget)
@@ -2059,24 +2093,27 @@ func (w *progressWatchdog) nudgeMessage(now time.Time) string {
 		reason = fmt.Sprintf(" (same local artifact read %d times)", w.lastTriggerRepeats)
 	case "same_tool":
 		reason = fmt.Sprintf(" (same tool %s repeated %d times)", w.lastToolName, w.sameToolCount)
+	case "credential_attack":
+		reason = " (credential attacks repeated without a result; pivot to discovery)"
+		pivotGuidance = "\nBrute-forcing and password attacks are rarely the entry point. Stop spending this subtask on blind credential attacks: pivot to discovery (enumerate accounts and services, exposed files/git/config, default or anonymous services, vhosts/subdomains, version to CVE, application logic). Send offline cracking to a background job instead of blocking on it."
 	}
 
 	if !w.expectsTarget() {
 		return fmt.Sprintf(`<progress_watchdog>
 No measurable progress in the last %d tool calls%s (subtask type: %s, elapsed %s, planned budget %s).
-Recent activity: %s.
+Recent activity: %s.%s
 This subtask is not interacting with a target. Make a concrete change that produces a new artifact or new output, then decide.
 If the objective is impossible or self-contradictory as written, close this subtask as blocked and state the contradiction in one sentence.
-</progress_watchdog>`, w.lastTriggerCalls, reason, w.typeOrUnspecified(), elapsed, budget, w.recentSummary())
+</progress_watchdog>`, w.lastTriggerCalls, reason, w.typeOrUnspecified(), elapsed, budget, w.recentSummary(), pivotGuidance)
 	}
 
 	return fmt.Sprintf(`<progress_watchdog>
 No interaction with the declared target(s) in the last %d tool calls%s (subtask type: %s, elapsed %s, planned budget %s).
 Declared target(s): %s.
-Recent activity: %s.
+Recent activity: %s.%s
 This subtask cannot be validated locally. Run the smallest target probe now (send the first payload or request and read the response), then decide. Do not build more local tooling before that probe.
 If the objective is impossible or self-contradictory as written, close this subtask as blocked and state the contradiction in one sentence.
-</progress_watchdog>`, w.lastTriggerCalls, reason, w.typeOrUnspecified(), elapsed, budget, strings.Join(targets, ", "), w.recentSummary())
+</progress_watchdog>`, w.lastTriggerCalls, reason, w.typeOrUnspecified(), elapsed, budget, strings.Join(targets, ", "), w.recentSummary(), pivotGuidance)
 }
 
 func (w *progressWatchdog) advisoryFacts(now time.Time) string {
@@ -2256,19 +2293,20 @@ func (fp *flowProvider) newProgressWatchdogForAgent(
 	}
 
 	watchdog := &progressWatchdog{
-		enabled:              true,
-		adviserEnabled:       fp.progressAdviserEnabled,
-		title:                subtask.Title,
-		subtaskType:          subtaskType,
-		targets:              targets,
-		stallCalls:           stallThreshold(subtaskType, fp.progressStallCalls),
-		repeatLimit:          repeatLimit,
-		budgetFactor:         budgetFactor,
-		budgetSeconds:        budgetSeconds,
-		anchor:               anchor,
-		sameToolLimit:        sameToolLimit,
-		requiredStallWindows: fp.progressStallWindows,
-		toolCounts:           map[string]int{},
+		enabled:               true,
+		adviserEnabled:        fp.progressAdviserEnabled,
+		title:                 subtask.Title,
+		subtaskType:           subtaskType,
+		targets:               targets,
+		stallCalls:            stallThreshold(subtaskType, fp.progressStallCalls),
+		repeatLimit:           repeatLimit,
+		budgetFactor:          budgetFactor,
+		budgetSeconds:         budgetSeconds,
+		anchor:                anchor,
+		sameToolLimit:         sameToolLimit,
+		requiredStallWindows:  fp.progressStallWindows,
+		credentialAttackLimit: fp.progressCredentialAttackLimit,
+		toolCounts:            map[string]int{},
 	}
 
 	if ledger != nil {

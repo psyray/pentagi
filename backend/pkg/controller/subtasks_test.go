@@ -259,9 +259,35 @@ func TestSubtasks_AssignAutoParallelGroups(t *testing.T) {
 	assignAutoParallelGroups(plan)
 	assert.Equal(t, autoParallelGroup, plan[0].ParallelGroup)
 	assert.Equal(t, autoParallelGroup, plan[1].ParallelGroup)
+	assert.Equal(t, []int64{3}, plan[0].DependsOn, "the group depends on the setup subtask at position 3")
+	assert.Equal(t, []int64{3}, plan[1].DependsOn, "the group depends on the setup subtask at position 3")
 	assert.Empty(t, plan[2].ParallelGroup, "setup must stay sequential")
+	assert.Empty(t, plan[2].DependsOn, "setup stays without dependencies")
 	assert.Empty(t, plan[3].ParallelGroup, "a dependent subtask is not independent")
+	assert.Equal(t, []int64{1}, plan[3].DependsOn, "a dependent subtask keeps its own dependency")
 	assert.Equal(t, "mine", plan[4].ParallelGroup, "an explicit group is preserved")
+	assert.Empty(t, plan[4].DependsOn, "an explicit group is not given the setup prerequisite")
+
+	// Without a setup subtask no dependency is added.
+	noSetup := []tools.SubtaskInfo{
+		{Title: "recon a", Type: "recon"},
+		{Title: "recon b", Type: "enumeration"},
+	}
+	assignAutoParallelGroups(noSetup)
+	assert.Equal(t, autoParallelGroup, noSetup[0].ParallelGroup)
+	assert.Equal(t, autoParallelGroup, noSetup[1].ParallelGroup)
+	assert.Empty(t, noSetup[0].DependsOn, "no setup means no added dependency")
+	assert.Empty(t, noSetup[1].DependsOn, "no setup means no added dependency")
+
+	// Setup at position 1 becomes the dependency once for each candidate.
+	first := []tools.SubtaskInfo{
+		{Title: "setup", Type: "setup"},
+		{Title: "recon a", Type: "recon"},
+		{Title: "recon b", Type: "enumeration"},
+	}
+	assignAutoParallelGroups(first)
+	assert.Equal(t, []int64{1}, first[1].DependsOn, "setup position 1 is appended once")
+	assert.Equal(t, []int64{1}, first[2].DependsOn, "setup position 1 is appended once")
 
 	// A single independent subtask keeps its sequential default.
 	single := []tools.SubtaskInfo{{Title: "only one", Type: "recon"}}
@@ -278,7 +304,34 @@ func TestSubtasks_AssignAutoParallelGroupsPatches(t *testing.T) {
 	assignAutoParallelGroupsPatches(plan)
 	assert.Equal(t, autoParallelGroup, plan[0].ParallelGroup)
 	assert.Equal(t, autoParallelGroup, plan[1].ParallelGroup)
+	assert.Empty(t, plan[0].DependsOn, "no setup means no added dependency")
+	assert.Empty(t, plan[1].DependsOn, "no setup means no added dependency")
 	assert.Empty(t, plan[2].ParallelGroup, "coding mutates the shared workspace and stays sequential")
+
+	// A setup subtask with a real ID becomes a prerequisite of the group.
+	withSetup := []tools.SubtaskInfoPatch{
+		{ID: 7, SubtaskInfo: tools.SubtaskInfo{Title: "setup", Type: " setup "}},
+		{ID: 8, SubtaskInfo: tools.SubtaskInfo{Title: "a", Type: "recon"}},
+		{ID: 9, SubtaskInfo: tools.SubtaskInfo{Title: "b", Type: "web-testing"}},
+	}
+	assignAutoParallelGroupsPatches(withSetup)
+	assert.Empty(t, withSetup[0].ParallelGroup, "setup must stay sequential")
+	assert.Equal(t, autoParallelGroup, withSetup[1].ParallelGroup)
+	assert.Equal(t, autoParallelGroup, withSetup[2].ParallelGroup)
+	assert.Equal(t, []int64{7}, withSetup[1].DependsOn, "the group depends on the setup subtask ID")
+	assert.Equal(t, []int64{7}, withSetup[2].DependsOn, "the group depends on the setup subtask ID")
+
+	// A setup subtask with a zero ID adds no dependency (ID not yet known).
+	zeroSetup := []tools.SubtaskInfoPatch{
+		{SubtaskInfo: tools.SubtaskInfo{Title: "setup", Type: "setup"}},
+		{ID: 8, SubtaskInfo: tools.SubtaskInfo{Title: "a", Type: "recon"}},
+		{ID: 9, SubtaskInfo: tools.SubtaskInfo{Title: "b", Type: "web-testing"}},
+	}
+	assignAutoParallelGroupsPatches(zeroSetup)
+	assert.Equal(t, autoParallelGroup, zeroSetup[1].ParallelGroup)
+	assert.Equal(t, autoParallelGroup, zeroSetup[2].ParallelGroup)
+	assert.Empty(t, zeroSetup[1].DependsOn, "a zero setup ID adds no dependency")
+	assert.Empty(t, zeroSetup[2].DependsOn, "a zero setup ID adds no dependency")
 }
 
 func TestSubtasks_GenerateSubtasks_WritesNoMoreThanTheCeiling(t *testing.T) {

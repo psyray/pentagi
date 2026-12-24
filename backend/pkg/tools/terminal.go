@@ -454,6 +454,12 @@ func (t *terminal) execCommandTracked(
 			if result.err != nil {
 				return "", fmt.Errorf("command failed: %w: %s", result.err, result.output)
 			}
+			if job != nil {
+				// The job finished before the quick check: emit the start marker anyway so
+				// the provider sees a start before the done report of this job.
+				return fmt.Sprintf("BACKGROUND_JOB_STARTED id=%s kind=%s output=%s ttl=%s\n%s",
+					job.ID, job.Kind, job.OutputFile, job.Timeout, result.output), nil
+			}
 			return result.output, nil
 		case <-time.After(defaultQuickCheckTimeout):
 			var message string

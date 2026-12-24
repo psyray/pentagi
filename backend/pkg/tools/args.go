@@ -541,6 +541,11 @@ func (sp SubtaskPatch) Validate() error {
 // across refinement rounds.
 const MaxRefinerCodingAddsPerPatch = 1
 
+// MaxRefinerCredentialAddsPerPatch caps how many credential-access/cracking
+// subtasks the refiner may add in one patch: one bounded hypothesis per round,
+// so the refiner cannot re-plan a spray of credential attacks.
+const MaxRefinerCredentialAddsPerPatch = 1
+
 // credentialCrackingPattern recognizes cracking/brute-force subtasks by the
 // tools and actions they name, so the refiner cannot re-plan endless cracking
 // loops under a type other than credential-access.
@@ -564,6 +569,19 @@ func (op SubtaskOperation) isCredentialAccessOp() bool {
 func (op SubtaskOperation) statesUnblocks() bool {
 	unblocks := strings.TrimSpace(op.Unblocks)
 	return unblocks != "" && !strings.EqualFold(unblocks, SubtaskMetadataNone)
+}
+
+// IsCredentialAccessOp reports whether the operation introduces or retypes a
+// credential-access or cracking subtask, so callers outside this package can
+// reuse the same classification.
+func (op SubtaskOperation) IsCredentialAccessOp() bool {
+	return op.isCredentialAccessOp()
+}
+
+// StatesUnblocks reports whether the operation names what it unblocks, the
+// requirement ValidateRefiner enforces on credential-access operations.
+func (op SubtaskOperation) StatesUnblocks() bool {
+	return op.statesUnblocks()
 }
 
 // CredentialOperationStats counts the credential-access or cracking add/modify
@@ -604,6 +622,18 @@ func (sp SubtaskPatch) ValidateRefiner() error {
 	}
 	if codingAdds > MaxRefinerCodingAddsPerPatch {
 		return fmt.Errorf("patch adds %d coding/setup subtasks, maximum is %d; add one small artifact per refinement round", codingAdds, MaxRefinerCodingAddsPerPatch)
+	}
+	credentialAdds := 0
+	for _, op := range sp.Operations {
+		if op.Op != SubtaskOpAdd {
+			continue
+		}
+		if op.isCredentialAccessOp() {
+			credentialAdds++
+		}
+	}
+	if credentialAdds > MaxRefinerCredentialAddsPerPatch {
+		return fmt.Errorf("patch adds %d credential-access/cracking subtasks, maximum is %d; add one bounded credential hypothesis per refinement round and pivot to another discovery vector", credentialAdds, MaxRefinerCredentialAddsPerPatch)
 	}
 	for i, op := range sp.Operations {
 		if !op.isCredentialAccessOp() {

@@ -20,6 +20,7 @@ func fullProgressWatchdog() *progressWatchdog {
 		repeatLimit:           12,
 		budgetFactor:          3,
 		budgetSeconds:         600,
+		credentialAttackLimit: 12,
 		anchor:                time.Date(2026, 12, 24, 10, 30, 0, 123456789, time.UTC),
 		callCap:               500,
 		sameToolLimit:         7,
@@ -44,6 +45,7 @@ func fullProgressWatchdog() *progressWatchdog {
 		lastTriggerReason:     "local repetition",
 		budgetFired:           true,
 		contactSeen:           true,
+		credentialAttackCount: 5,
 	}
 }
 
@@ -61,6 +63,7 @@ func TestProgressObserverState_SnapshotCoversEveryField(t *testing.T) {
 		RepeatLimit:           12,
 		BudgetFactor:          3,
 		BudgetSeconds:         600,
+		CredentialAttackLimit: 12,
 		Anchor:                time.Date(2026, 12, 24, 10, 30, 0, 123456789, time.UTC),
 		CallCap:               500,
 		SameToolLimit:         7,
@@ -85,6 +88,7 @@ func TestProgressObserverState_SnapshotCoversEveryField(t *testing.T) {
 		LastTriggerReason:     "local repetition",
 		BudgetFired:           true,
 		ContactSeen:           true,
+		CredentialAttackCount: 5,
 	}
 
 	assert.Equal(t, expected, watchdog.snapshotState())

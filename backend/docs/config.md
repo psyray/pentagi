@@ -2066,6 +2066,7 @@ These settings control the agent supervision system, including execution monitor
 | ProgressWatchdogEnabled        | `PROGRESS_WATCHDOG_ENABLED`         | `false`       | Enable the non-terminal progress watchdog for subtask-bound chains     |
 | ProgressStallCalls             | `PROGRESS_STALL_CALLS`              | `40`          | Tool calls without target contact before a review (doubled for exploitation-type subtasks) |
 | ProgressLocalRepeatLimit       | `PROGRESS_LOCAL_REPEAT_LIMIT`       | `12`          | Consecutive calls on the same local artifact before a review           |
+| ProgressCredentialAttackLimit  | `PROGRESS_CREDENTIAL_ATTACK_LIMIT`  | `12`          | Consecutive credential-attack/cracking tool calls before a pivot-to-discovery review (0 disables) |
 | ProgressBudgetFactor           | `PROGRESS_BUDGET_FACTOR`            | `3`           | Planned-budget multiplier for a one-shot review, never a stop          |
 | ProgressAdviserEnabled         | `PROGRESS_WATCHDOG_ADVISER`         | `true`        | Let the watchdog consult the adviser after the first nudge             |
 | AdviserAbortVerdictsBeforeStop | `ADVISER_ABORT_VERDICTS_BEFORE_STOP`| `2`           | Consecutive ABORT verdicts that force a graceful blocked shutdown      |

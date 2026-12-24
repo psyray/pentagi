@@ -228,13 +228,14 @@ type flowProvider struct {
 	// Progress watchdog: detects a chain that is busy locally without advancing
 	// the engagement, nudges once, then asks the adviser. It never stops a chain
 	// by itself; only two consecutive ABORT verdicts do, through the closure path.
-	progressWatchdogEnabled  bool
-	progressStallCalls       int
-	progressStallWindows     int
-	progressLocalRepeatLimit int
-	progressBudgetFactor     int
-	progressAdviserEnabled   bool
-	adviserAbortLimit        int
+	progressWatchdogEnabled       bool
+	progressStallCalls            int
+	progressStallWindows          int
+	progressLocalRepeatLimit      int
+	progressBudgetFactor          int
+	progressCredentialAttackLimit int
+	progressAdviserEnabled        bool
+	adviserAbortLimit             int
 
 	// Explicit context enrichment is opt-in and capped per subtask and per flow,
 	// so an agent cannot turn advice calls into an open-ended enricher loop.
