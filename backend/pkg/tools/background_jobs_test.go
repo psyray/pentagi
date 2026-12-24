@@ -344,8 +344,11 @@ func TestTerminal_Handle_ReturnsTheOutputWhenATrackedJobFinishesBeforeTheQuickCh
 		`{"input":"john --wordlist=wl hashes.txt","cwd":"/work","detach":true,"timeout":300,"message":"m"}`))
 
 	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(result, "BACKGROUND_JOB_STARTED id=bg-1 "),
+		"a tracked job finished before the quick check still reports its start marker: %q", result)
+	assert.Contains(t, result, "kind=cracking")
+	assert.Contains(t, result, "output=/work/jobs/bg-1.log")
 	assert.Contains(t, result, "root flag found")
-	assert.NotContains(t, result, "BACKGROUND_JOB_STARTED", "a command already done returns its output as today")
 	assert.Empty(t, jobs.Running())
 
 	reports := jobs.CollectReports(nil, nil)
@@ -353,6 +356,23 @@ func TestTerminal_Handle_ReturnsTheOutputWhenATrackedJobFinishesBeforeTheQuickCh
 	assert.Equal(t, "bg-1", reports[0].ID)
 	assert.True(t, reports[0].Succeeded)
 	assert.Contains(t, reports[0].TailOutput, "root flag found")
+}
+
+func TestTerminal_Handle_UntrackedDetachedCommandReturnsPlainOutputWhenItFinishesFast(t *testing.T) {
+	mock := &fakeDockerClient{
+		isRunning:      true,
+		execCreateResp: client.ExecCreateResult{ID: "exec-untracked-fast"},
+		attachOutput:   []byte("scan done"),
+		inspectResp:    client.ExecInspectResult{ExitCode: 0},
+	}
+	term := terminalFor(mock, &recordingTermLog{})
+
+	result, err := term.Handle(t.Context(), TerminalToolName, json.RawMessage(
+		`{"input":"nmap -p 80 10.0.0.1","cwd":"/work","detach":true,"timeout":300,"message":"m"}`))
+
+	require.NoError(t, err)
+	assert.NotContains(t, result, "BACKGROUND_JOB_STARTED", "an untracked job keeps returning its plain output")
+	assert.Contains(t, result, "scan done")
 }
 
 func TestTerminal_Handle_DoesNotTrackADetachedCommandThatIsNotLongRunning(t *testing.T) {

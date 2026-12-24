@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"database/sql"
 	"testing"
 
 	"pentagi/pkg/database"
@@ -120,5 +121,80 @@ func TestSeedTaskDeadEndsAndFindInFlow(t *testing.T) {
 	var nilFlow *ledgerpkg.Flow
 	assert.Nil(t, nilFlow)
 	_, dup = findDuplicateFailedAddInFlow(nilFlow, 7, addOp(title, desc))
+	assert.False(t, dup, "a nil flow ledger is safe")
+}
+
+func sqlString(v string) sql.NullString {
+	return sql.NullString{String: v, Valid: true}
+}
+
+func TestSeedTaskDeadEnds_CredentialUnblocks(t *testing.T) {
+	t.Parallel()
+
+	flow := ledgerpkg.NewFlow(ledgerpkg.FlowConfig{})
+	all := []database.Subtask{
+		{
+			ID:          1,
+			Status:      database.SubtaskStatusFailed,
+			Type:        sqlString("credential-access"),
+			Unblocks:    sqlString("root via SSH"),
+			Title:       "Spray SSH credentials",
+			Description: "hydra against SSH",
+		},
+	}
+	seedTaskDeadEnds(flow, 7, all)
+
+	_, ok := flow.FindDeadEnd(7, credentialUnblocksDeadEndTitle("root via SSH"), "credential-access unblocks already tried")
+	assert.True(t, ok, "a failed credential-access subtask seeds its unblocks dead end")
+	_, ok = flow.FindDeadEnd(8, credentialUnblocksDeadEndTitle("root via SSH"), "credential-access unblocks already tried")
+	assert.False(t, ok, "the registry is scoped per task")
+}
+
+func TestFindRepeatedCredentialUnblocks(t *testing.T) {
+	t.Parallel()
+
+	flow := ledgerpkg.NewFlow(ledgerpkg.FlowConfig{})
+	seedTaskDeadEnds(flow, 7, []database.Subtask{
+		{
+			ID:          1,
+			Status:      database.SubtaskStatusFailed,
+			Type:        sqlString("credential-access"),
+			Unblocks:    sqlString("root via SSH"),
+			Title:       "Spray SSH credentials",
+			Description: "hydra against SSH",
+		},
+		{
+			ID:          2,
+			Status:      database.SubtaskStatusFinished,
+			Type:        sqlString("credential-access"),
+			Unblocks:    sqlString("lateral movement to host B"),
+			Title:       "Kerberoast",
+			Description: "request service tickets",
+		},
+	})
+
+	credAdd := func(title, description, unblocks string) tools.SubtaskPatch {
+		return tools.SubtaskPatch{Operations: tools.SubtaskOperations{
+			{Op: tools.SubtaskOpAdd, Title: title, Description: description, Type: "credential-access", Unblocks: unblocks},
+		}}
+	}
+
+	if got, dup := findRepeatedCredentialUnblocks(flow, 7, credAdd("Crack admin hash", "recover the password", "root via SSH")); assert.True(t, dup, "a repeated unblocks is refused") {
+		assert.Equal(t, "root via SSH", got)
+	}
+
+	_, dup := findRepeatedCredentialUnblocks(flow, 7, credAdd("Crack admin hash", "recover the password", "lateral movement to host B"))
+	assert.False(t, dup, "a finished subtask does not seed a dead end")
+
+	_, dup = findRepeatedCredentialUnblocks(flow, 7, credAdd("Brute the app login", "hydra against the web form", "admin dashboard"))
+	assert.False(t, dup, "a different unblocks is allowed")
+
+	_, dup = findRepeatedCredentialUnblocks(flow, 7, tools.SubtaskPatch{Operations: tools.SubtaskOperations{
+		{Op: tools.SubtaskOpAdd, Title: "Enumerate vhosts", Description: "ffuf vhost scan", Type: "enumeration", Unblocks: "root via SSH"},
+	}})
+	assert.False(t, dup, "a non-credential operation is ignored")
+
+	var nilFlow *ledgerpkg.Flow
+	_, dup = findRepeatedCredentialUnblocks(nilFlow, 7, credAdd("Crack admin hash", "recover the password", "root via SSH"))
 	assert.False(t, dup, "a nil flow ledger is safe")
 }

@@ -15,6 +15,7 @@ type progressObserverState struct {
 	StallCalls            int            `json:"stall_calls"`
 	RepeatLimit           int            `json:"repeat_limit"`
 	BudgetFactor          int            `json:"budget_factor"`
+	CredentialAttackLimit int            `json:"credential_attack_limit"`
 	BudgetSeconds         int            `json:"budget_seconds"`
 	Anchor                time.Time      `json:"anchor"`
 	CallCap               int            `json:"call_cap"`
@@ -40,6 +41,7 @@ type progressObserverState struct {
 	LastTriggerReason     string         `json:"last_trigger_reason"`
 	BudgetFired           bool           `json:"budget_fired"`
 	ContactSeen           bool           `json:"contact_seen"`
+	CredentialAttackCount int            `json:"credential_attack_count"`
 }
 
 // snapshotState captures a deep copy of the watchdog. A nil watchdog yields a
@@ -59,6 +61,7 @@ func (w *progressWatchdog) snapshotState() progressObserverState {
 		StallCalls:            w.stallCalls,
 		RepeatLimit:           w.repeatLimit,
 		BudgetFactor:          w.budgetFactor,
+		CredentialAttackLimit: w.credentialAttackLimit,
 		BudgetSeconds:         w.budgetSeconds,
 		Anchor:                w.anchor,
 		CallCap:               w.callCap,
@@ -84,6 +87,7 @@ func (w *progressWatchdog) snapshotState() progressObserverState {
 		LastTriggerReason:     w.lastTriggerReason,
 		BudgetFired:           w.budgetFired,
 		ContactSeen:           w.contactSeen,
+		CredentialAttackCount: w.credentialAttackCount,
 	}
 }
 
@@ -103,6 +107,7 @@ func (w *progressWatchdog) restoreState(state progressObserverState) {
 	w.stallCalls = state.StallCalls
 	w.repeatLimit = state.RepeatLimit
 	w.budgetFactor = state.BudgetFactor
+	w.credentialAttackLimit = state.CredentialAttackLimit
 	w.budgetSeconds = state.BudgetSeconds
 	w.anchor = state.Anchor
 	w.callCap = state.CallCap
@@ -128,6 +133,7 @@ func (w *progressWatchdog) restoreState(state progressObserverState) {
 	w.lastTriggerReason = state.LastTriggerReason
 	w.budgetFired = state.BudgetFired
 	w.contactSeen = state.ContactSeen
+	w.credentialAttackCount = state.CredentialAttackCount
 }
 
 // newProgressWatchdogFromState rebuilds a watchdog from a persisted snapshot.

@@ -408,10 +408,14 @@ type Config struct {
 	// before the watchdog nudges. Two windows absorbs a legitimate burst of
 	// local polling (background job, PID check, script run) without waiting for
 	// a single window that a false positive could fill.
-	ProgressStallWindows     int  `env:"PROGRESS_STALL_WINDOWS" envDefault:"2"`
-	ProgressLocalRepeatLimit int  `env:"PROGRESS_LOCAL_REPEAT_LIMIT" envDefault:"12"`
-	ProgressBudgetFactor     int  `env:"PROGRESS_BUDGET_FACTOR" envDefault:"3"`
-	ProgressAdviserEnabled   bool `env:"PROGRESS_WATCHDOG_ADVISER" envDefault:"true"`
+	ProgressStallWindows     int `env:"PROGRESS_STALL_WINDOWS" envDefault:"2"`
+	ProgressLocalRepeatLimit int `env:"PROGRESS_LOCAL_REPEAT_LIMIT" envDefault:"12"`
+	ProgressBudgetFactor     int `env:"PROGRESS_BUDGET_FACTOR" envDefault:"3"`
+	// ProgressCredentialAttackLimit is how many consecutive credential-attack
+	// tool calls (hydra, medusa, hashcat, john, ...) trigger a pivot-to-discovery
+	// nudge. Zero disables the detector.
+	ProgressCredentialAttackLimit int  `env:"PROGRESS_CREDENTIAL_ATTACK_LIMIT" envDefault:"12"`
+	ProgressAdviserEnabled        bool `env:"PROGRESS_WATCHDOG_ADVISER" envDefault:"true"`
 
 	// LLMConcurrencyLimit bounds the number of concurrent model calls per provider
 	// across flows: 0 disables the limiter (default), a positive value is the
