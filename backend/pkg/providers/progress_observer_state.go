@@ -32,6 +32,7 @@ type progressObserverState struct {
 	Extensions            int            `json:"extensions"`
 	PollingStreak         int            `json:"polling_streak"`
 	DeadEndPending        bool           `json:"dead_end_pending"`
+	DeadEndSealed         bool           `json:"dead_end_sealed"`
 	ToolCounts            map[string]int `json:"tool_counts"`
 	LastPath              string         `json:"last_path"`
 	PathRepeats           int            `json:"path_repeats"`
@@ -88,6 +89,7 @@ func (w *progressWatchdog) snapshotState() progressObserverState {
 		Extensions:              w.extensions,
 		PollingStreak:           w.pollingStreak,
 		DeadEndPending:          w.deadEndPending,
+		DeadEndSealed:           w.deadEndSealed,
 		ToolCounts:              cloneProgressToolCounts(w.toolCounts),
 		LastPath:                w.lastPath,
 		PathRepeats:             w.pathRepeats,
@@ -143,6 +145,7 @@ func (w *progressWatchdog) restoreState(state progressObserverState) {
 	w.extensions = state.Extensions
 	w.pollingStreak = state.PollingStreak
 	w.deadEndPending = state.DeadEndPending
+	w.deadEndSealed = state.DeadEndSealed
 	w.toolCounts = cloneProgressToolCounts(state.ToolCounts)
 	w.lastPath = state.LastPath
 	w.pathRepeats = state.PathRepeats

@@ -778,6 +778,18 @@ func (fp *flowProvider) execToolCall(
 		"msg_chain_id": chainID,
 	}))
 
+	// P4.17: once the watchdog declared a dead end on this subtask, stop the
+	// orchestrator from delegating again on the same subtask. It can still call
+	// advice, done or hack_result to close the subtask cleanly.
+	if watchdog != nil && watchdog.deadEndSealed && isDelegationToolName(funcName) {
+		refusal := "The progress watchdog has sealed this subtask as a dead end: do not delegate again on the same subtask. " +
+			"Close the subtask as blocked, or let the planner propose a genuinely new hypothesis in a new subtask."
+		watchdog.markDeadEndPending()
+		logger.WithField("delegation_tool", funcName).Warn("delegation refused: the subtask is sealed as a dead end")
+
+		return refusal, nil
+	}
+
 	if detector.detect(toolCall) {
 		if len(detector.funcCalls) >= RepeatingToolCallThreshold+maxSoftDetectionsBeforeAbort {
 			errMsg := fmt.Sprintf("tool '%s' repeated %d times consecutively, aborting chain", funcName, len(detector.funcCalls))

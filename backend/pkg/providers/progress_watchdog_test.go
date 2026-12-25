@@ -428,3 +428,59 @@ func TestProgressWatchdog_StallThresholdStaysReachableInsideTheChainCap(t *testi
 	assert.Equal(t, 2, clampWatchdogStall(40, 4))
 	assert.Equal(t, 40, clampWatchdogStall(40, 0))
 }
+
+func TestProgressWatchdog_DeadEndSeal(t *testing.T) {
+	t.Parallel()
+
+	assert.False(t, testWatchdog().deadEndSealed, "a fresh observer is not sealed")
+	w := testWatchdog()
+	w.markDeadEndPending()
+	assert.True(t, w.deadEndSealed, "declaring a dead end seals the subtask")
+
+	// The seal survives a snapshot/restore so a resumed chain cannot re-delegate.
+	restored := &progressWatchdog{}
+	restored.restoreState(w.snapshotState())
+	assert.True(t, restored.deadEndSealed)
+}
+
+func TestIsDelegationToolName(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{
+		tools.PentesterToolName, tools.CoderToolName, tools.MaintenanceToolName,
+		tools.MemoristToolName, tools.SearchToolName,
+	} {
+		assert.True(t, isDelegationToolName(name), name)
+	}
+	for _, name := range []string{
+		tools.AdviceToolName, tools.FinalyToolName, tools.TerminalToolName,
+		tools.SubtaskPatchToolName, tools.HackResultToolName, "",
+	} {
+		assert.False(t, isDelegationToolName(name), name)
+	}
+}
+
+func TestPerformer_ExecToolCall_RefusesDelegationAfterDeadEndSeal(t *testing.T) {
+	fp := newFlowProvider()
+	fp.Provider = mock.NewProvider(provider.ProviderOpenAI, "openai", "gpt-5.6-sol")
+	fp.progressWatchdogEnabled = true
+
+	executor := &performerExecutor{}
+	watchdog := testWatchdog()
+	watchdog.deadEndSealed = true
+
+	result := &callResult{funcCalls: []llms.ToolCall{{
+		ID:           "call_0",
+		Type:         "function",
+		FunctionCall: &llms.FunctionCall{Name: tools.PentesterToolName, Arguments: `{"message":"probe again","question":"q"}`},
+	}}}
+
+	response, err := fp.execToolCall(
+		context.Background(), pconfig.OptionsTypePrimaryAgent, 1, 0, result,
+		&executionMonitor{}, &repeatingDetector{}, &failureDetector{}, &closureDetector{}, watchdog,
+		executor, nil, nil, nil,
+	)
+	require.NoError(t, err)
+	assert.Contains(t, response, "sealed", "a sealed subtask must refuse further delegation")
+	assert.True(t, watchdog.deadEndPending, "the refusal re-arms the graceful closure")
+}

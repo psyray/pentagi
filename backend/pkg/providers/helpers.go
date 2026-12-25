@@ -1626,6 +1626,7 @@ type progressWatchdog struct {
 	extensions            int
 	pollingStreak         int
 	deadEndPending        bool
+	deadEndSealed         bool
 	toolCounts            map[string]int
 	lastPath              string
 	pathRepeats           int
@@ -2205,12 +2206,28 @@ func (w *progressWatchdog) grantExtension(newHypothesis bool) bool {
 }
 
 // markDeadEndPending signals the performer loop that the watchdog declared a
-// dead end and the chain must close gracefully.
+// dead end and the chain must close gracefully. It also seals the dead end on
+// the subtask (P4.17) so the orchestrator cannot keep delegating on the same
+// subtask after a child chain was closed for lack of progress.
 func (w *progressWatchdog) markDeadEndPending() {
 	if w == nil {
 		return
 	}
 	w.deadEndPending = true
+	w.deadEndSealed = true
+}
+
+// isDelegationToolName reports whether a tool call delegates work to another
+// agent chain. After a dead end is sealed on a subtask, further delegation is
+// refused; advice, done and hack_result stay available so the orchestrator can
+// close the subtask cleanly.
+func isDelegationToolName(name string) bool {
+	switch name {
+	case tools.PentesterToolName, tools.CoderToolName, tools.MaintenanceToolName, tools.MemoristToolName, tools.SearchToolName:
+		return true
+	default:
+		return false
+	}
 }
 
 // consumeDeadEndPending reports whether a dead end was requested and clears it.
