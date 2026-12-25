@@ -197,29 +197,46 @@ func countActions(actions []watchdogAction, want watchdogAction) int {
 }
 
 func TestProgressWatchdogObserve(t *testing.T) {
+	// P4.1: a target subtask with no evidence is nudged at 30 evidence-free
+	// calls, asked to the adviser at 60 and closed as a dead end at 90.
 	w := testWatchdog()
+	w.stallCalls = 1000
+	w.repeatLimit = 1000
 
-	actions := fire(t, w, 39, 0)
-	assert.Equal(t, 0, countActions(actions, watchdogNudge), "no nudge before the threshold")
-	assert.Equal(t, 0, countActions(actions, watchdogAdvisory), "no advisory before the threshold")
+	actions := fire(t, w, 29, 0)
+	assert.Equal(t, 0, countActions(actions, watchdogNudge), "no nudge before the evidence threshold")
+	assert.Equal(t, 0, countActions(actions, watchdogAdvisory), "no advisory before the evidence threshold")
 
-	actions = fire(t, w, 1, 39)
-	require.Equal(t, watchdogNudge, actions[0], "the 40th local call must nudge")
+	actions = fire(t, w, 1, 29)
+	require.Equal(t, watchdogNudge, actions[0], "the 30th evidence-free call must nudge")
+	assert.Equal(t, "no_evidence", w.lastTriggerReason)
 	assert.Equal(t, 1, w.nudges)
 
-	actions = fire(t, w, 40, 40)
-	assert.Equal(t, 1, countActions(actions, watchdogAdvisory), "the second stall must ask the adviser")
-	assert.Equal(t, 2, w.nudges+w.advisories)
+	actions = fire(t, w, 29, 30) // calls 31..59
+	assert.Equal(t, 0, countActions(actions, watchdogAdvisory), "no advisory before the second threshold")
+	actions = fire(t, w, 1, 59) // call 60
+	require.Equal(t, watchdogAdvisory, actions[0], "the 60th evidence-free call must ask the adviser")
+	assert.Equal(t, 1, w.advisories)
 
-	// A target contact resets the stall window.
+	actions = fire(t, w, 29, 60) // calls 61..89
+	assert.Equal(t, 0, countActions(actions, watchdogDeadEnd), "no dead end before the third threshold")
+	actions = fire(t, w, 1, 89) // call 90
+	require.Equal(t, watchdogDeadEnd, actions[0], "the 90th evidence-free call must declare a dead end")
+
+	// Plain target contact is not evidence: it resets only the local no-contact
+	// window, so an unproductive target loop still reaches the dead end.
 	w2 := testWatchdog()
-	fire(t, w2, 20, 0)
+	w2.stallCalls = 1000
+	w2.repeatLimit = 1000
+	fire(t, w2, 20, 0) // 20 evidence-free calls
 	name, args := targetCall()
 	require.Equal(t, watchdogContinue, w2.observe(name, args, w2.anchor.Add(21*time.Second)))
-	actions = fire(t, w2, 39, 21)
-	assert.Equal(t, 0, countActions(actions, watchdogNudge), "contact must reset the stall window")
-	actions = fire(t, w2, 1, 60)
-	assert.Equal(t, watchdogNudge, actions[0])
+	assert.Equal(t, 0, w2.callsSinceContact, "contact resets the local no-contact window")
+	assert.Equal(t, 21, w2.callsSinceEvidence, "contact does not clear the evidence counter")
+	actions = fire(t, w2, 8, 21) // 29 evidence-free calls so far
+	assert.Equal(t, 0, countActions(actions, watchdogNudge))
+	actions = fire(t, w2, 1, 29) // the 30th evidence-free call
+	require.Equal(t, watchdogNudge, actions[0], "contact did not re-arm the evidence window")
 }
 
 func TestProgressWatchdogLocalRepeat(t *testing.T) {
@@ -254,15 +271,36 @@ func TestProgressWatchdogBudgetFactor(t *testing.T) {
 }
 
 func TestProgressWatchdogCaps(t *testing.T) {
+	// Without evidence the evidence cadence reaches a dead end at 90 calls; the
+	// nudge and advisory counts stay bounded by their caps.
 	w := testWatchdog()
+	w.stallCalls = 1000
+	w.repeatLimit = 1000
 	var actions []watchdogAction
-	for i := 0; i < 6; i++ {
-		actions = append(actions, fire(t, w, 40, i*40)...)
+	for i := 0; i < 120; i++ {
+		actions = append(actions, fire(t, w, 1, i)...)
 	}
 
-	assert.Equal(t, 3, countActions(actions, watchdogNudge), "three nudges maximum")
-	assert.Equal(t, 3, countActions(actions, watchdogAdvisory), "three advisories maximum")
-	assert.Equal(t, 0, countActions(actions[len(actions)-40:], watchdogNudge), "the capped watchdog stays silent")
+	assert.LessOrEqual(t, countActions(actions, watchdogNudge), watchdogMaxNudges, "nudges are bounded")
+	assert.LessOrEqual(t, countActions(actions, watchdogAdvisory), watchdogMaxAdvisories, "advisories are bounded")
+	require.Equal(t, watchdogDeadEnd, actions[watchdogEvidenceDeadEndCalls-1],
+		"the 90th evidence-free call must declare a dead end")
+}
+
+func TestProgressWatchdogCapsWithContinuousEvidence(t *testing.T) {
+	// While evidence keeps arriving the counter never reaches a threshold: there
+	// is no hard cap on a productive subtask (P4.3).
+	w := testWatchdog()
+	for i := 0; i < 200; i++ {
+		name, args := localCall(i)
+		w.observe(name, args, w.anchor.Add(time.Duration(i)*time.Second))
+		// A new target fact (a fresh uid) on every call resets the counter.
+		w.observeEvidence(subtaskProgressSignal{}, fmt.Sprintf("uid=%d(root)", i+1))
+	}
+
+	assert.Equal(t, 0, w.nudges, "a subtask that keeps producing evidence is never nudged")
+	assert.Equal(t, 0, w.advisories)
+	assert.Equal(t, 0, w.callsSinceEvidence, "evidence resets the counter")
 }
 
 func TestProgressWatchdog_RequiresTwoStallWindows(t *testing.T) {
@@ -378,7 +416,7 @@ func TestPerformer_ExecToolCall_InjectsTheWatchdogNudge(t *testing.T) {
 	}
 
 	assert.Contains(t, response, "<progress_watchdog>", "the 40th local call must carry the nudge")
-	assert.Equal(t, 1, watchdog.nudges)
+	assert.GreaterOrEqual(t, watchdog.nudges, 1, "the evidence nudge at 30 and the stall nudge at 40 both fire")
 	assert.True(t, strings.HasPrefix(watchdog.lastTriggerReason, "stall"))
 }
 

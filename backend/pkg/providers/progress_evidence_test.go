@@ -1,0 +1,229 @@
+package providers
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestNormalizeProgressOutput_StripsVolatileTokens(t *testing.T) {
+	t.Parallel()
+
+	raw := "\x1b[32m2026-12-25T12:34:56Z\x1b[0m scan done in 1.2s pid=4821 csrf_token=abcdef123456\nuid=1000(user) gid=1000(user)"
+	norm := normalizeProgressOutput(raw)
+	assert.Contains(t, norm, "<ts>", "ISO timestamp is normalized")
+	assert.Contains(t, norm, "<dur>", "duration is normalized")
+	assert.Contains(t, norm, "<pid>", "PID is normalized")
+	assert.Contains(t, norm, "csrf_token=<nonce>", "labeled nonce is normalized")
+	assert.NotContains(t, norm, "\x1b[", "ANSI escapes are stripped")
+	assert.Contains(t, norm, "uid=1000(user) gid=1000(user)", "the identity line is kept intact")
+}
+
+func TestOutputFingerprint_RepeatedLoopComparesEqual(t *testing.T) {
+	t.Parallel()
+
+	a := outputFingerprint("2026-12-25T10:00:00Z scan finished in 0.9s pid=100\nno findings")
+	b := outputFingerprint("2026-12-25T10:01:30Z scan finished in 2.3s pid=200\nno findings")
+	assert.Equal(t, a, b, "a loop that only differs by volatile tokens yields the same fingerprint")
+
+	c := outputFingerprint("2026-12-25T10:01:30Z scan finished in 2.3s pid=200\nfound 2 ports")
+	assert.NotEqual(t, a, c, "a genuinely different output still yields a different fingerprint")
+}
+
+func TestTargetFacts_ExtractsStableObservables(t *testing.T) {
+	t.Parallel()
+
+	out := "uid=0(root) gid=0(root)\n" +
+		"10.129.4.200:8080\n" +
+		"22/tcp  open  ssh\n" +
+		"80/tcp  open  http\n" +
+		"Server: Apache/2.4.49\n" +
+		"password: Sup3rS3cret\n" +
+		"user flag HTB{abc123def456}\n"
+
+	facts := targetFacts(out)
+	assert.Contains(t, facts, "uid:0:root")
+	assert.Contains(t, facts, "hostport:10.129.4.200:8080")
+	assert.Contains(t, facts, "service:22/tcp:ssh")
+	assert.Contains(t, facts, "service:80/tcp:http")
+
+	var sawBanner, sawSecret, sawFlag bool
+	for _, f := range facts {
+		switch {
+		case len(f) > len("banner:") && f[:len("banner:")] == "banner:":
+			sawBanner = true
+		case len(f) > len("secret:") && f[:len("secret:")] == "secret:":
+			sawSecret = true
+		case len(f) > len("flag:") && f[:len("flag:")] == "flag:":
+			sawFlag = true
+		}
+	}
+	assert.True(t, sawBanner, "a Server header is a banner fact")
+	assert.True(t, sawSecret, "a labeled secret is a fact")
+	assert.True(t, sawFlag, "a flag-like token is a fact")
+
+	// Secrets are keyed by digest, never stored raw.
+	for _, f := range facts {
+		assert.NotContains(t, f, "Sup3rS3cret", "the raw secret must not leak into the fact list")
+		assert.NotContains(t, f, "abc123def456", "the raw flag must not leak into the fact list")
+	}
+
+	assert.Equal(t, facts, targetFacts(out), "identical output yields the same sorted facts")
+	assert.Empty(t, targetFacts("  \n\t "))
+}
+
+func TestProgressWatchdog_ObserveEvidenceRearmsOnlyOnRealProof(t *testing.T) {
+	t.Parallel()
+
+	w := testWatchdog()
+	w.stallCalls = 1000
+	w.repeatLimit = 1000
+
+	// Generic output and artifact signals are telemetry: they do not re-arm.
+	require.False(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindOutput, Fingerprint: "o-1"}, "some output"))
+	require.False(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindArtifact, Fingerprint: "a-1"}, "some output"))
+	assert.Equal(t, 0, w.evidenceTotal)
+	assert.Equal(t, 0, w.callsSinceEvidence, "observeEvidence alone did not increment; observe does")
+
+	// Structured evidence re-arms once per new fingerprint.
+	require.True(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindEvidence, Fingerprint: "e-1"}, ""))
+	require.False(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindEvidence, Fingerprint: "e-1"}, ""))
+	require.True(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindCredential, Fingerprint: "c-1"}, ""))
+	assert.Equal(t, 2, w.evidenceTotal)
+
+	// A new target fact re-arms and is deduplicated afterwards.
+	require.True(t, w.observeEvidence(subtaskProgressSignal{}, "uid=0(root)"))
+	require.False(t, w.observeEvidence(subtaskProgressSignal{}, "uid=0(root)"))
+}
+
+func TestProgressWatchdog_EvidenceCadenceResetsOnProof(t *testing.T) {
+	t.Parallel()
+
+	w := testWatchdog()
+	w.stallCalls = 1000
+	w.repeatLimit = 1000
+
+	// 29 evidence-free calls then a nudge at 30.
+	for i := 0; i < 29; i++ {
+		require.Equal(t, watchdogContinue, w.observe("terminal", localCallArgs(i), w.anchor.Add(time.Duration(i)*time.Second)))
+	}
+	require.Equal(t, watchdogNudge, w.observe("terminal", localCallArgs(29), w.anchor.Add(30*time.Second)))
+	assert.Equal(t, 1, w.nudges)
+	assert.Equal(t, "no_evidence", w.lastTriggerReason)
+
+	// A new target fact re-arms the window: the counter is cleared back to 1
+	// after the next observation and no second trigger happens at 60.
+	w.observeEvidence(subtaskProgressSignal{}, "uid=0(root)")
+	for i := 0; i < 29; i++ {
+		require.Equal(t, watchdogContinue, w.observe("terminal", localCallArgs(100+i), w.anchor.Add(time.Duration(100+i)*time.Second)))
+	}
+	assert.Equal(t, 0, w.advisories, "the fresh evidence window restarted the cadence")
+}
+
+func TestProgressWatchdog_NoEvidenceNudgeMessage(t *testing.T) {
+	t.Parallel()
+
+	w := testWatchdog()
+	w.stallCalls = 1000
+	w.repeatLimit = 1000
+	for i := 0; i < 30; i++ {
+		w.observe("terminal", localCallArgs(i), w.anchor.Add(time.Duration(i)*time.Second))
+	}
+	require.Equal(t, 1, w.nudges)
+	require.Equal(t, "no_evidence", w.lastTriggerReason)
+
+	msg := w.nudgeMessage(w.anchor.Add(30 * time.Second))
+	assert.Contains(t, msg, "No new evidence")
+	assert.Contains(t, msg, "current hypothesis")
+	assert.Contains(t, msg, "single test that decides it")
+	assert.Contains(t, msg, "dead end")
+
+	facts := w.advisoryFacts(w.anchor.Add(30 * time.Second))
+	assert.Contains(t, facts, "without new evidence")
+	assert.Contains(t, facts, "rabbit hole")
+}
+
+func TestProgressWatchdog_RabbitHoleAdviserSignals(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, adviserSignalsRabbitHole("This is a rabbit hole. Verdict: ABORT"))
+	assert.True(t, adviserSignalsRabbitHole("There is no new hypothesis to try. Verdict: PLAN"))
+	assert.True(t, adviserSignalsRabbitHole("L'approche est un cul-de-sac. Verdict: EXEC"))
+	assert.False(t, adviserSignalsRabbitHole("This is not a rabbit hole, keep going. Verdict: PLAN"),
+		"a negated rabbit-hole mention must not close the subtask")
+	assert.False(t, adviserSignalsRabbitHole("Verdict: EXEC"))
+	assert.False(t, adviserSignalsRabbitHole(""))
+}
+
+func TestProgressWatchdog_ExtensionNeedsEvidenceSinceLastTrigger(t *testing.T) {
+	t.Parallel()
+
+	w := testWatchdog()
+	w.stallCalls = 1000
+	w.repeatLimit = 1000
+
+	// Drive to the advisory threshold without any proof.
+	for i := 0; i < 60; i++ {
+		w.observe("terminal", localCallArgs(i), w.anchor.Add(time.Duration(i)*time.Second))
+	}
+	require.Equal(t, 1, w.advisories)
+	require.Equal(t, 1, w.nudges)
+	assert.False(t, w.grantExtension(false), "no extension without evidence or a new hypothesis")
+	assert.Equal(t, 0, w.extensions)
+
+	// A PLAN verdict names a new hypothesis: one bounded extension is granted, but
+	// the escalation budget is not reset without proof.
+	require.True(t, w.grantExtension(true))
+	assert.Equal(t, watchdogMaxExtensions, w.extensions)
+	assert.Equal(t, 1, w.nudges, "an unproven extension keeps the consumed nudge budget")
+	assert.Equal(t, 1, w.advisories, "an unproven extension keeps the consumed advisory budget")
+	assert.False(t, w.grantExtension(true), "extensions are bounded to watchdogMaxExtensions")
+}
+
+func TestProgressObserverState_RoundTripsEvidenceFields(t *testing.T) {
+	t.Parallel()
+
+	w := testWatchdog()
+	w.observeEvidence(subtaskProgressSignal{}, "uid=0(root)")
+	w.callsSinceEvidence = 42
+	w.evidenceTotal = 3
+	w.evidenceSinceTrigger = true
+	w.triggerHadEvidence = true
+	w.lastEvidenceFingerprint = "ev-42"
+
+	state := w.snapshotState()
+	assert.Equal(t, 42, state.CallsSinceEvidence)
+	assert.Equal(t, 3, state.EvidenceTotal)
+	assert.Equal(t, "ev-42", state.LastEvidenceFingerprint)
+	assert.NotEmpty(t, state.SeenFacts)
+
+	restored := &progressWatchdog{}
+	restored.restoreState(state)
+	assert.Equal(t, 42, restored.callsSinceEvidence)
+	assert.Equal(t, 3, restored.evidenceTotal)
+	assert.True(t, restored.evidenceSinceTrigger)
+	assert.True(t, restored.triggerHadEvidence)
+	assert.Equal(t, "ev-42", restored.lastEvidenceFingerprint)
+	// The restored fact set deduplicates a repeated fact identically.
+	require.False(t, restored.observeEvidence(subtaskProgressSignal{}, "uid=0(root)"))
+}
+
+func localCallArgs(index int) []byte {
+	return []byte(`{"input":"sed -n '1,20p' /work/results/latex/gen` + itoa(index) + `.py"}`)
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(buf[i:])
+}

@@ -40,7 +40,7 @@ func TestProgressWatchdog_DeadEndWithoutAdviser(t *testing.T) {
 func TestProgressWatchdog_ProgressResetsNudges(t *testing.T) {
 	t.Parallel()
 
-	t.Run("target contact", func(t *testing.T) {
+	t.Run("target contact no longer resets the escalation budget", func(t *testing.T) {
 		t.Parallel()
 		w := testWatchdog()
 		w.stallCalls = 5
@@ -49,8 +49,39 @@ func TestProgressWatchdog_ProgressResetsNudges(t *testing.T) {
 
 		name, args := targetCall()
 		require.Equal(t, watchdogContinue, w.observe(name, args, w.anchor.Add(10*time.Second)))
-		assert.Equal(t, 0, w.nudges, "target contact resets the escalation budget")
-		assert.Equal(t, 0, w.callsSinceContact)
+		assert.Equal(t, 1, w.nudges, "plain target contact is not evidence and must not reset the budget")
+		assert.Equal(t, 0, w.callsSinceContact, "contact still resets the local no-contact window")
+	})
+
+	t.Run("new evidence resets the escalation budget", func(t *testing.T) {
+		t.Parallel()
+		w := testWatchdog()
+		w.stallCalls = 5
+		fire(t, w, 5, 0)
+		require.Equal(t, 1, w.nudges)
+
+		w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindEvidence, Fingerprint: "ev-1"}, "")
+		assert.Equal(t, 0, w.nudges, "real evidence resets the escalation budget")
+		assert.Equal(t, 0, w.callsSinceEvidence)
+		assert.Equal(t, 1, w.evidenceTotal)
+	})
+
+	t.Run("new target fact resets the escalation budget", func(t *testing.T) {
+		t.Parallel()
+		w := testWatchdog()
+		w.stallCalls = 1000
+		w.repeatLimit = 1000
+		fire(t, w, 100, 0)
+		require.Equal(t, 1, w.nudges)
+
+		w.observeEvidence(subtaskProgressSignal{}, "uid=0(root) gid=0(root)")
+		assert.Equal(t, 0, w.callsSinceEvidence, "a new target fact resets the counter")
+		assert.Equal(t, 0, w.nudges, "a new target fact resets the escalation budget")
+
+		// Repeating the same fact does not count again.
+		w.callsSinceEvidence = 5
+		w.observeEvidence(subtaskProgressSignal{}, "uid=0(root) gid=0(root)")
+		assert.Equal(t, 5, w.callsSinceEvidence, "an already seen fact does not re-arm the window")
 	})
 
 	t.Run("new artifact", func(t *testing.T) {
@@ -87,24 +118,37 @@ func TestProgressWatchdog_ProgressResetsNudges(t *testing.T) {
 	})
 }
 
-func TestProgressWatchdog_GrantExtensionResetsAndIsBounded(t *testing.T) {
+func TestProgressWatchdog_GrantExtensionIsBoundedAndConditional(t *testing.T) {
 	t.Parallel()
 
+	// P4.2: an extension is bounded to watchdogMaxExtensions per subtask, needs
+	// proof since the last escalation or a new hypothesis (PLAN), and never resets
+	// the escalation budget without proof.
 	w := testWatchdog()
 	w.nudges = 3
-	w.advisories = 3
+	w.advisories = 2
+	w.callsSinceEvidence = 90
 
-	require.True(t, w.grantExtension())
-	assert.Equal(t, 1, w.extensions)
-	assert.Equal(t, 0, w.nudges)
-	assert.Equal(t, 0, w.advisories)
+	require.False(t, w.grantExtension(false), "no extension without evidence or a new hypothesis")
+	assert.Equal(t, 0, w.extensions)
 
-	require.True(t, w.grantExtension())
-	assert.Equal(t, 2, w.extensions)
+	require.True(t, w.grantExtension(true), "a PLAN verdict is a new hypothesis")
+	assert.Equal(t, watchdogMaxExtensions, w.extensions)
+	assert.Equal(t, 3, w.nudges, "an unproven extension must not reset the nudge budget")
+	assert.Equal(t, 2, w.advisories, "an unproven extension must not reset the advisory budget")
+	assert.Equal(t, 0, w.callsSinceEvidence, "the extension opens a fresh evidence window")
+
+	assert.False(t, w.grantExtension(true), "extensions are bounded")
 	assert.Equal(t, watchdogMaxExtensions, w.extensions)
 
-	assert.False(t, w.grantExtension(), "extensions are bounded")
-	assert.Equal(t, watchdogMaxExtensions, w.extensions)
+	// With evidence since the last trigger the extension also resets the budget.
+	w2 := testWatchdog()
+	w2.nudges = 3
+	w2.advisories = 2
+	w2.triggerHadEvidence = true
+	require.True(t, w2.grantExtension(false))
+	assert.Equal(t, 0, w2.nudges, "a proven extension resets the nudge budget")
+	assert.Equal(t, 0, w2.advisories, "a proven extension resets the advisory budget")
 }
 
 func TestProgressWatchdog_PollingStreakCountsTowardStall(t *testing.T) {

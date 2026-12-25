@@ -1,6 +1,9 @@
 package providers
 
-import "time"
+import (
+	"sort"
+	"time"
+)
 
 // progressObserverState is the JSON-serializable snapshot of a watchdog. It
 // carries every field of progressWatchdog so a persisted observer can be
@@ -42,6 +45,13 @@ type progressObserverState struct {
 	BudgetFired           bool           `json:"budget_fired"`
 	ContactSeen           bool           `json:"contact_seen"`
 	CredentialAttackCount int            `json:"credential_attack_count"`
+
+	CallsSinceEvidence      int      `json:"calls_since_evidence"`
+	EvidenceTotal           int      `json:"evidence_total"`
+	EvidenceSinceTrigger    bool     `json:"evidence_since_trigger"`
+	TriggerHadEvidence      bool     `json:"trigger_had_evidence"`
+	LastEvidenceFingerprint string   `json:"last_evidence_fingerprint"`
+	SeenFacts               []string `json:"seen_facts,omitempty"`
 }
 
 // snapshotState captures a deep copy of the watchdog. A nil watchdog yields a
@@ -53,41 +63,47 @@ func (w *progressWatchdog) snapshotState() progressObserverState {
 	}
 
 	return progressObserverState{
-		Enabled:               w.enabled,
-		AdviserEnabled:        w.adviserEnabled,
-		Title:                 w.title,
-		SubtaskType:           w.subtaskType,
-		Targets:               cloneProgressTargets(w.targets),
-		StallCalls:            w.stallCalls,
-		RepeatLimit:           w.repeatLimit,
-		BudgetFactor:          w.budgetFactor,
-		CredentialAttackLimit: w.credentialAttackLimit,
-		BudgetSeconds:         w.budgetSeconds,
-		Anchor:                w.anchor,
-		CallCap:               w.callCap,
-		SameToolLimit:         w.sameToolLimit,
-		CallsTotal:            w.callsTotal,
-		CallsSinceContact:     w.callsSinceContact,
-		StallWindows:          w.stallWindows,
-		RequiredStallWindows:  w.requiredStallWindows,
-		Nudges:                w.nudges,
-		Advisories:            w.advisories,
-		Extensions:            w.extensions,
-		PollingStreak:         w.pollingStreak,
-		DeadEndPending:        w.deadEndPending,
-		ToolCounts:            cloneProgressToolCounts(w.toolCounts),
-		LastPath:              w.lastPath,
-		PathRepeats:           w.pathRepeats,
-		LastToolName:          w.lastToolName,
-		SameToolCount:         w.sameToolCount,
-		LastOutputFingerprint: w.lastOutputFingerprint,
-		LastTriggerCalls:      w.lastTriggerCalls,
-		LastTriggerPath:       w.lastTriggerPath,
-		LastTriggerRepeats:    w.lastTriggerRepeats,
-		LastTriggerReason:     w.lastTriggerReason,
-		BudgetFired:           w.budgetFired,
-		ContactSeen:           w.contactSeen,
-		CredentialAttackCount: w.credentialAttackCount,
+		Enabled:                 w.enabled,
+		AdviserEnabled:          w.adviserEnabled,
+		Title:                   w.title,
+		SubtaskType:             w.subtaskType,
+		Targets:                 cloneProgressTargets(w.targets),
+		StallCalls:              w.stallCalls,
+		RepeatLimit:             w.repeatLimit,
+		BudgetFactor:            w.budgetFactor,
+		CredentialAttackLimit:   w.credentialAttackLimit,
+		BudgetSeconds:           w.budgetSeconds,
+		Anchor:                  w.anchor,
+		CallCap:                 w.callCap,
+		SameToolLimit:           w.sameToolLimit,
+		CallsTotal:              w.callsTotal,
+		CallsSinceContact:       w.callsSinceContact,
+		StallWindows:            w.stallWindows,
+		RequiredStallWindows:    w.requiredStallWindows,
+		Nudges:                  w.nudges,
+		Advisories:              w.advisories,
+		Extensions:              w.extensions,
+		PollingStreak:           w.pollingStreak,
+		DeadEndPending:          w.deadEndPending,
+		ToolCounts:              cloneProgressToolCounts(w.toolCounts),
+		LastPath:                w.lastPath,
+		PathRepeats:             w.pathRepeats,
+		LastToolName:            w.lastToolName,
+		SameToolCount:           w.sameToolCount,
+		LastOutputFingerprint:   w.lastOutputFingerprint,
+		LastTriggerCalls:        w.lastTriggerCalls,
+		LastTriggerPath:         w.lastTriggerPath,
+		LastTriggerRepeats:      w.lastTriggerRepeats,
+		LastTriggerReason:       w.lastTriggerReason,
+		BudgetFired:             w.budgetFired,
+		ContactSeen:             w.contactSeen,
+		CredentialAttackCount:   w.credentialAttackCount,
+		CallsSinceEvidence:      w.callsSinceEvidence,
+		EvidenceTotal:           w.evidenceTotal,
+		EvidenceSinceTrigger:    w.evidenceSinceTrigger,
+		TriggerHadEvidence:      w.triggerHadEvidence,
+		LastEvidenceFingerprint: w.lastEvidenceFingerprint,
+		SeenFacts:               cloneProgressFacts(w.seenFacts),
 	}
 }
 
@@ -134,6 +150,12 @@ func (w *progressWatchdog) restoreState(state progressObserverState) {
 	w.budgetFired = state.BudgetFired
 	w.contactSeen = state.ContactSeen
 	w.credentialAttackCount = state.CredentialAttackCount
+	w.callsSinceEvidence = state.CallsSinceEvidence
+	w.evidenceTotal = state.EvidenceTotal
+	w.evidenceSinceTrigger = state.EvidenceSinceTrigger
+	w.triggerHadEvidence = state.TriggerHadEvidence
+	w.lastEvidenceFingerprint = state.LastEvidenceFingerprint
+	w.seenFacts = cloneProgressFactsSlice(state.SeenFacts)
 }
 
 // newProgressWatchdogFromState rebuilds a watchdog from a persisted snapshot.
@@ -170,6 +192,34 @@ func cloneProgressToolCounts(counts map[string]int) map[string]int {
 	out := make(map[string]int, len(counts))
 	for name, count := range counts {
 		out[name] = count
+	}
+
+	return out
+}
+
+// cloneProgressFacts flattens the seen-facts set into a sorted slice so the
+// snapshot is deterministic and independent of the live map.
+func cloneProgressFacts(facts map[string]struct{}) []string {
+	if len(facts) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(facts))
+	for fact := range facts {
+		out = append(out, fact)
+	}
+	sort.Strings(out)
+
+	return out
+}
+
+// cloneProgressFactsSlice rebuilds the seen-facts set from a snapshot slice.
+func cloneProgressFactsSlice(facts []string) map[string]struct{} {
+	if len(facts) == 0 {
+		return nil
+	}
+	out := make(map[string]struct{}, len(facts))
+	for _, fact := range facts {
+		out[fact] = struct{}{}
 	}
 
 	return out

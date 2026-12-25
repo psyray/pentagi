@@ -913,6 +913,10 @@ func (fp *flowProvider) execToolCall(
 	closureDet.observeResult(rawResponse)
 	if watchdog != nil {
 		watchdog.observeResult(funcName, rawResponse)
+		// P4.1: classify the raw output (structured evidence/credential plus new
+		// target facts) so only real proof re-arms the progress window.
+		signal, _ := toolProgressSignal(funcName, funcArgs, rawResponse)
+		watchdog.observeEvidence(signal, rawResponse)
 	}
 
 	// An explicit adviser consultation is a close signal source too. Without
@@ -951,10 +955,12 @@ func (fp *flowProvider) execToolCall(
 				"targets":             watchdog.targets,
 			}).Warn("progress watchdog nudge injected")
 			fp.recordHarnessEvent(ctx, taskID, subtaskID, chainID, string(optAgentType), harnessEventObserverNudge, map[string]any{
-				"calls_since_contact": watchdog.lastTriggerCalls,
-				"calls_total":         watchdog.callsTotal,
-				"nudges":              watchdog.nudges,
-				"reason":              watchdog.lastTriggerReason,
+				"calls_since_contact":  watchdog.lastTriggerCalls,
+				"calls_since_evidence": watchdog.callsSinceEvidence,
+				"evidence_total":       watchdog.evidenceTotal,
+				"calls_total":          watchdog.callsTotal,
+				"nudges":               watchdog.nudges,
+				"reason":               watchdog.lastTriggerReason,
 			})
 		case watchdogAdvisory:
 			if watchdog.adviserEnabled && executor.IsFunctionExists(tools.AdviceToolName) {
@@ -966,9 +972,17 @@ func (fp *flowProvider) execToolCall(
 				} else {
 					fp.observeClosureVerdict(ctx, closureDet, taskID, subtaskID, chainID, string(optAgentType), "watchdog", advice)
 					verdict := parseAdviserVerdict(advice)
+					rabbitHole := adviserSignalsRabbitHole(advice)
+					if rabbitHole && verdict != adviserVerdictAbort {
+						verdict = adviserVerdictAbort
+					}
 					extended := false
-					if verdict == adviserVerdictPlan || verdict == adviserVerdictExec {
-						extended = watchdog.grantExtension()
+					if rabbitHole {
+						// The adviser declares a rabbit hole / no new hypothesis: close the
+						// subtask gracefully instead of granting another attempt (P4.2).
+						watchdog.markDeadEndPending()
+					} else if verdict == adviserVerdictPlan || verdict == adviserVerdictExec {
+						extended = watchdog.grantExtension(verdict == adviserVerdictPlan)
 						if extended {
 							logger.WithField("extensions", watchdog.extensions).
 								Info("progress watchdog adviser verdict grants a bounded extension")
@@ -983,12 +997,15 @@ func (fp *flowProvider) execToolCall(
 						"extensions":    watchdog.extensions,
 					}).Warn("progress watchdog adviser consulted")
 					fp.recordHarnessEvent(ctx, taskID, subtaskID, chainID, string(optAgentType), harnessEventObserverAdvisory, map[string]any{
-						"advisories":  watchdog.advisories,
-						"calls_total": watchdog.callsTotal,
-						"reason":      watchdog.lastTriggerReason,
-						"verdict":     adviserVerdictName(verdict),
-						"extension":   extended,
-						"extensions":  watchdog.extensions,
+						"advisories":           watchdog.advisories,
+						"calls_since_evidence": watchdog.callsSinceEvidence,
+						"evidence_total":       watchdog.evidenceTotal,
+						"calls_total":          watchdog.callsTotal,
+						"reason":               watchdog.lastTriggerReason,
+						"verdict":              adviserVerdictName(verdict),
+						"extension":            extended,
+						"extensions":           watchdog.extensions,
+						"rabbit_hole":          rabbitHole,
 					})
 				}
 			}
@@ -1003,13 +1020,15 @@ func (fp *flowProvider) execToolCall(
 				"reason":      watchdog.lastTriggerReason,
 			}).Warn("progress watchdog declared a dead end, the subtask chain will close gracefully")
 			fp.recordHarnessEvent(ctx, taskID, subtaskID, chainID, string(optAgentType), harnessEventDeadEnd, map[string]any{
-				"calls_total":  watchdog.callsTotal,
-				"nudges":       watchdog.nudges,
-				"advisories":   watchdog.advisories,
-				"extensions":   watchdog.extensions,
-				"reason":       watchdog.lastTriggerReason,
-				"subtask_type": watchdog.subtaskType,
-				"title":        watchdog.title,
+				"calls_total":          watchdog.callsTotal,
+				"calls_since_evidence": watchdog.callsSinceEvidence,
+				"evidence_total":       watchdog.evidenceTotal,
+				"nudges":               watchdog.nudges,
+				"advisories":           watchdog.advisories,
+				"extensions":           watchdog.extensions,
+				"reason":               watchdog.lastTriggerReason,
+				"subtask_type":         watchdog.subtaskType,
+				"title":                watchdog.title,
 			})
 		}
 	}

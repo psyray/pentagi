@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -239,6 +241,123 @@ func normalizeProgressPaths(paths []string) []string {
 	slices.Sort(out)
 
 	return slices.Compact(out)
+}
+
+// progressVolatilePatterns strip the parts of a tool output that change on every
+// identical run. Without them a loop that prints the same result with a new
+// timestamp, PID, duration or nonce produces a new fingerprint each time and
+// re-arms the progress window forever (P4.1). The normalization is shared by the
+// watchdog and the ledger output fingerprint so a repeated loop compares equal.
+var (
+	progressANSIRe     = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+	progressISOTimeRe  = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b`)
+	progressClockRe    = regexp.MustCompile(`\b\d{2}:\d{2}:\d{2}(?:\.\d+)?\b`)
+	progressDurationRe = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?\s?(?:ns|µs|us|ms|s|sec|secs|seconds?|m|min|mins|minutes?|h|hr|hrs|hours?)\b`)
+	progressPIDRe      = regexp.MustCompile(`(?i)\b(?:pid|process(?:\s*id)?)\s*[=:#]?\s*\d+\b`)
+	progressProcRe     = regexp.MustCompile(`/proc/\d+`)
+	progressNonceRe    = regexp.MustCompile(`(?i)\b(nonce|csrf(?:_token)?|_token|authenticity_token|token|session(?:_?id)?|request[_-]?id|trace[_-]?id|state)\s*[=:]\s*["']?[A-Za-z0-9_\-+/=]{6,}["']?`)
+)
+
+// normalizeProgressOutput removes volatile tokens from a tool output before it is
+// fingerprinted. It is conservative: it only rewrites timestamps, ANSI escapes,
+// durations, PIDs and labeled nonces/tokens, never arbitrary digits or hex values
+// (a new flag or hash must still read as a new observation).
+func normalizeProgressOutput(result string) string {
+	if result == "" {
+		return ""
+	}
+	s := progressANSIRe.ReplaceAllString(result, "")
+	s = progressISOTimeRe.ReplaceAllString(s, "<ts>")
+	s = progressClockRe.ReplaceAllString(s, "<t>")
+	s = progressDurationRe.ReplaceAllString(s, "<dur>")
+	s = progressProcRe.ReplaceAllString(s, "/proc/<pid>")
+	s = progressPIDRe.ReplaceAllStringFunc(s, func(string) string { return "<pid>" })
+	s = progressNonceRe.ReplaceAllString(s, "$1=<nonce>")
+	return s
+}
+
+// shortFactHash returns a short stable digest used to key a value-derived target
+// fact without storing the raw secret or flag in the persisted watchdog state.
+func shortFactHash(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:4])
+}
+
+// targetFactPatterns extract the stable observables of a target-facing output:
+// the identity a shell runs as, the hosts and ports a scan reveals, the service
+// banners and the secrets or flags a payload returns. A new fact from this set is
+// the "new target fact" that legitimately re-arms the watchdog (P4.1).
+var (
+	targetFactUIDRe      = regexp.MustCompile(`(?i)\buid=(\d+)(?:\(([^)]+)\))?`)
+	targetFactHostPortRe = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}:\d{1,5}\b`)
+	targetFactPortSvcRe  = regexp.MustCompile(`(?i)\b(\d{1,5})/(tcp|udp)\b(?:[ \t]+open[ \t]+([a-z][a-z0-9_+-]*))?`)
+	targetFactBannerRe   = regexp.MustCompile(`(?im)^\s*server:\s*(.+?)\s*$`)
+	targetFactSecretRe   = regexp.MustCompile(`(?i)\b(?:password|passwd|pwd|secret|token|api[_-]?key)\s*[:=]\s*["']?([^\s"']{4,})["']?`)
+	targetFactFlagRe     = regexp.MustCompile(`\b[A-Za-z0-9_]{2,}\{[^}\s]{4,}\}|\b[a-fA-F0-9]{32}\b`)
+)
+
+// targetFacts extracts the normalized target facts present in a tool output. The
+// result is sorted and deduplicated so two identical outputs yield identical
+// facts. Secrets and flags are keyed by a short digest, never stored raw.
+func targetFacts(result string) []string {
+	if strings.TrimSpace(result) == "" {
+		return nil
+	}
+
+	seen := map[string]struct{}{}
+	var out []string
+	add := func(fact string) {
+		if fact == "" {
+			return
+		}
+		if _, ok := seen[fact]; ok {
+			return
+		}
+		seen[fact] = struct{}{}
+		out = append(out, fact)
+	}
+
+	for _, m := range targetFactUIDRe.FindAllStringSubmatch(result, -1) {
+		uid := m[1]
+		name := ""
+		if len(m) > 2 {
+			name = strings.ToLower(strings.TrimSpace(m[2]))
+		}
+		if name != "" {
+			add("uid:" + uid + ":" + name)
+		} else {
+			add("uid:" + uid)
+		}
+	}
+	for _, m := range targetFactHostPortRe.FindAllString(result, -1) {
+		add("hostport:" + strings.ToLower(m))
+	}
+	for _, m := range targetFactPortSvcRe.FindAllStringSubmatch(result, -1) {
+		port := m[1] + "/" + strings.ToLower(m[2])
+		if len(m) > 3 && strings.TrimSpace(m[3]) != "" {
+			add("service:" + port + ":" + strings.ToLower(strings.TrimSpace(m[3])))
+		} else {
+			add("port:" + port)
+		}
+	}
+	for _, m := range targetFactBannerRe.FindAllStringSubmatch(result, -1) {
+		banner := strings.ToLower(strings.Join(strings.Fields(m[1]), " "))
+		if banner != "" {
+			add("banner:" + shortFactHash(banner))
+		}
+	}
+	for _, m := range targetFactSecretRe.FindAllStringSubmatch(result, -1) {
+		value := strings.TrimSpace(m[1])
+		if value != "" {
+			add("secret:" + shortFactHash(strings.ToLower(value)))
+		}
+	}
+	for _, value := range targetFactFlagRe.FindAllString(result, -1) {
+		add("flag:" + shortFactHash(value))
+	}
+	sort.Strings(out)
+
+	return out
 }
 
 // progressSignalFingerprint hashes length-prefixed fields with SHA-256 so two
