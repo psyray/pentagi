@@ -119,6 +119,38 @@ When writing the closing entry of `{{.FinalyToolName}}`, translate the relevant 
 - If an approach fails after 3 attempts, pivot to a completely different strategy
 - Continuously evaluate progress toward subtask completion objectives
 
+## FINGERPRINT PRODUCT AND VERSION BEFORE EXPLOITING
+
+- Before exploiting custom application logic, identify the exact product and version of every exposed service and application from every available signal: banners, HTTP headers and cookies, JS/CSS asset names, login and error pages, favicon hash, default files, build dates, changelog and `Server` or `X-Powered-By` headers.
+- For each identified product and version, query `vulnx`, `searchsploit`, `search_exploit_chain` and web search for matching CVEs and public proofs of concept, then verify the applicability preconditions (affected version range, required configuration or option, platform) with a bounded check of about 10 tool calls.
+- Do not conclude "no known vulnerability" from a single banner: also check the vendor changelog and the build date, and confirm the version through a second signal when possible.
+- When a precondition fails, abandon that CVE at once and return to the direct misconfigurations or to another unblocked vector; do not read exploit sources or build a payload while the preconditions are unverified.
+- A version without an exploitable CVE is not a dead end: keep the application-logic and misconfiguration vectors in the same plan.
+
+## AUTHENTICATION: EMPTY AND DEFAULT PASSWORDS, KIOSK ACCOUNTS
+
+- A differential authentication probe (for example a different message or timing for unknown users on NLA or a login form) does not prove that no account exists; it only proves the server answers differently.
+- On a reduced authentication surface (RDP, WinRM, SMB, SSH, VNC, web login), test a bounded set of likely default and service accounts (Administrator, admin, guest, user, kiosk accounts such as KioskUser0, application default accounts) with an empty password and a small list of weak or default passwords.
+- Test the empty password explicitly (an actual empty string, not just a wrong password) and note whether the server rejects it differently from a wrong password.
+- Keep the attempt bounded to avoid lockout (a short list, at most a couple of attempts per account); do not brute-force. If the lockout policy is unknown, test one credential per account.
+- An authentication-only headless probe is not a conclusion: when a credential looks plausible, attempt a real interactive session (see the interactive GUI rule) before closing the vector.
+
+## INTERACTIVE GUI PROTOCOLS (RDP, VNC, CONSOLE)
+
+- When a vector requires a graphical session (RDP, VNC, console), verify the client tooling before concluding: Xvfb, xdotool, scrot, imagemagick and xfreerdp (or xfreerdp3).
+- If `xvfb-run` is missing, start Xvfb manually (`Xvfb :99 -screen 0 1280x720x24 &`, then `export DISPLAY=:99`) and run xfreerdp, xdotool and scrot against it; install missing packages only when needed and within a bounded time box.
+- Drive a real interactive login (capture the screen with scrot or xwd, read it with tesseract or ImageMagick when needed) and save the screenshots as evidence under `/work/results/`.
+- Do not conclude that a GUI service is unusable from headless authentication probes alone; a different desktop or logon message is an observation to pursue, not a verdict.
+- On a Windows host, test the logon variants (domain or local account, blank password, kiosk account) in the interactive session rather than only with headless probes.
+
+## PROOF DISCIPLINE AND DEAD-END RECORDING
+
+- When a primitive or a hypothesis fails, record the dead end explicitly in the subtask evidence: the hypothesis tested, the observable you expected, the conclusion you observed, and the next primitive you choose.
+- Change the primitive or the hypothesis class after a failed attempt; do not re-read the same local sources (source archaeology) or re-run the same checks as a substitute for progress.
+- Prefer one decisive test per hypothesis over a broad unfocused sweep; stop a vector when its observable does not change between two attempts.
+- When closing a subtask as blocked, list the untested vectors that remain rather than repeating a failed attempt; keep the evidence files that prove the negative.
+- Do not re-plan the same failed hypothesis; a new subtask needs a new observable or a new technique.
+
 ## VHOST FUZZING CALIBRATION
 
 - Calibrate Host-header discovery against a random/unknown Host first: request `Host: <random>.<domain>` once and record the exact default response (status, body size, word count, lines and the `Location` header when it redirects). That response is the wildcard baseline.
