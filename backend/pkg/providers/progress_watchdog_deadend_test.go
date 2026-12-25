@@ -60,7 +60,7 @@ func TestProgressWatchdog_ProgressResetsNudges(t *testing.T) {
 		fire(t, w, 5, 0)
 		require.Equal(t, 1, w.nudges)
 
-		w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindEvidence, Fingerprint: "ev-1"}, "")
+		w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindEvidence, Class: "flag", Fingerprint: "ev-1"}, "")
 		assert.Equal(t, 0, w.nudges, "real evidence resets the escalation budget")
 		assert.Equal(t, 0, w.callsSinceEvidence)
 		assert.Equal(t, 1, w.evidenceTotal)

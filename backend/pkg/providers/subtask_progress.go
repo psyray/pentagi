@@ -185,6 +185,46 @@ func isCredentialProgressClass(class string) bool {
 	return false
 }
 
+// progressEvidenceNoiseMarkers mark a structured evidence class as negative or
+// inconclusive (P4.18). Such a class proves a test ran, not that the subtask
+// made progress, so it must not re-arm the progress window.
+var progressEvidenceNoiseMarkers = []string{
+	"negative", "invalid", "no-result", "no result", "not found", "not-found",
+	"inconclusive", "limitation", "coverage", "failed", "blocked",
+	"exhausted", "dead end", "dead-end", "missing", "unable", "cannot",
+}
+
+// progressEvidenceGenericMarkers mark a structured evidence class as a generic
+// observation (recon, enumeration, report, raw output): telemetry only, not a
+// proven progress signal. The model produced many such classes that reset the
+// evidence counter without a real finding.
+var progressEvidenceGenericMarkers = []string{
+	"recon", "reconnaissance", "enumeration", "command-output", "command output",
+	"probe", "inventory", "report", "analysis", "procedural", "output", "result",
+}
+
+// isProgressEvidenceClass reports whether a structured evidence class carries a
+// positive, actionable proof able to re-arm the progress window. Negative,
+// generic and bare "evidence" classes return false (telemetry only).
+func isProgressEvidenceClass(class string) bool {
+	lower := strings.ToLower(strings.TrimSpace(class))
+	if lower == "" || lower == "evidence" {
+		return false
+	}
+	for _, marker := range progressEvidenceNoiseMarkers {
+		if strings.Contains(lower, marker) {
+			return false
+		}
+	}
+	for _, marker := range progressEvidenceGenericMarkers {
+		if strings.Contains(lower, marker) {
+			return false
+		}
+	}
+
+	return true
+}
+
 // artifactProgressPath returns the explicit artifact path of a file tool call
 // or a terminal output_file. It only trusts the parsed arguments, never the
 // result text.

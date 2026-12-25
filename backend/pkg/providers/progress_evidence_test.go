@@ -87,15 +87,45 @@ func TestProgressWatchdog_ObserveEvidenceRearmsOnlyOnRealProof(t *testing.T) {
 	assert.Equal(t, 0, w.evidenceTotal)
 	assert.Equal(t, 0, w.callsSinceEvidence, "observeEvidence alone did not increment; observe does")
 
-	// Structured evidence re-arms once per new fingerprint.
-	require.True(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindEvidence, Fingerprint: "e-1"}, ""))
-	require.False(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindEvidence, Fingerprint: "e-1"}, ""))
-	require.True(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindCredential, Fingerprint: "c-1"}, ""))
+	// Structured evidence with a positive class re-arms once per new fingerprint.
+	require.True(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindEvidence, Class: "flag", Fingerprint: "e-1"}, ""))
+	require.False(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindEvidence, Class: "flag", Fingerprint: "e-1"}, ""))
+	require.True(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindCredential, Class: "credential-evidence", Fingerprint: "c-1"}, ""))
 	assert.Equal(t, 2, w.evidenceTotal)
+
+	// Negative and generic evidence classes stay telemetry and never re-arm (P4.18).
+	for _, class := range []string{
+		"negative-result", "enumeration-negative-result", "recon-probe-output",
+		"command output", "recon", "enumeration-report", "limitation_report", "report", "evidence",
+	} {
+		require.False(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindEvidence, Class: class, Fingerprint: "noise-" + class}, ""), class)
+	}
+	assert.Equal(t, 2, w.evidenceTotal, "noise evidence classes must not count as evidence")
 
 	// A new target fact re-arms and is deduplicated afterwards.
 	require.True(t, w.observeEvidence(subtaskProgressSignal{}, "uid=0(root)"))
 	require.False(t, w.observeEvidence(subtaskProgressSignal{}, "uid=0(root)"))
+}
+
+func TestIsProgressEvidenceClass(t *testing.T) {
+	t.Parallel()
+
+	for _, class := range []string{
+		"flag", "shell", "credential-evidence", "session-evidence", "valid-access-evidence",
+		"hash-cracking-evidence", "login-proof", "token-leak", "vulnerability", "injection-evidence",
+		"privilege-escalation", "objective-achieved-evidence", "access", "foothold-and-flag", "file",
+		"http-discovery-evidence", "network-discovery-evidence", "service-fingerprint-evidence",
+	} {
+		assert.True(t, isProgressEvidenceClass(class), class)
+	}
+	for _, class := range []string{
+		"", "evidence", "negative-result", "enumeration-negative-result", "negative-finding",
+		"recon-probe-output", "recon-probe-result", "command output", "command-output", "recon",
+		"reconnaissance", "enumeration", "enumeration-result", "enumeration-report", "report",
+		"limitation_report", "procedural-test", "analysis", "recon-inventory", "inconclusive",
+	} {
+		assert.False(t, isProgressEvidenceClass(class), class)
+	}
 }
 
 func TestProgressWatchdog_EvidenceCadenceResetsOnProof(t *testing.T) {

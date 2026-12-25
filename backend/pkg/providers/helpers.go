@@ -2055,7 +2055,10 @@ func (w *progressWatchdog) observeEvidence(signal subtaskProgressSignal, result 
 	fresh := false
 	switch signal.Kind {
 	case progressSignalKindEvidence, progressSignalKindCredential:
-		if signal.Fingerprint != "" && signal.Fingerprint != w.lastEvidenceFingerprint {
+		// P4.18: only a positive, actionable evidence class re-arms. Negative and
+		// generic classes (negative-result, recon-probe-output, command output,
+		// report, ...) stay telemetry and never reset the evidence counter.
+		if signal.Fingerprint != "" && signal.Fingerprint != w.lastEvidenceFingerprint && isProgressEvidenceClass(signal.Class) {
 			w.lastEvidenceFingerprint = signal.Fingerprint
 			fresh = true
 		}
