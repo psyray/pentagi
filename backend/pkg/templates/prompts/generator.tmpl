@@ -161,6 +161,13 @@ You may attach optional planning hints to each subtask. They are metadata for th
 - A coding or setup subtask produces a single minimal, testable artifact (one small script or file) with `budget_seconds` at most 600.
 - When the user asks for a complete framework, package, README, manifest, plugin loader, unit-test suite or several deliverables, plan only the smallest first slice that directly advances the objective and leave the rest to later subtasks. Do not put a whole framework or large boilerplate in one subtask.
 
+## STEP-BOUNDARY: SEPARATE ACCESS FROM PRIVILEGE ESCALATION
+
+- Do not merge initial access (foothold, exploitation, user-level shell) and privilege escalation into one subtask. They are two distinct stages with separate budgets and separate proofs.
+- Plan an access subtask (for example `exploitation` or `web-testing`) whose objective ends at a proven foothold: a shell, an authenticated session, valid credentials or the user-level proof. Set its `evidence` to the access proof that closes it.
+- Once access is proven, the privilege-escalation work belongs to its own `privilege-escalation` subtask started from the worker that inherits the proven shell or session. Give it its own `budget_seconds` and its own `evidence` (`privilege-escalation-evidence` or `objective-achieved-evidence`).
+- A single subtask that chains "get a shell, then become root" hides an unproductive escalation behind a successful foothold and starves the remaining plan. Split it as soon as there are two objectives.
+
 ## TASK PLANNING STRATEGIES
 
 1. **Research and Exploration → Selection → Execution Flow**

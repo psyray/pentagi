@@ -214,6 +214,14 @@ Each subtask carries optional planning hints. They are metadata for the operator
 - Do not re-plan standalone cracking with no concrete dependent step: if cracking is optional or background work, do not add a subtask, the pentester runs it as a background job.
 - If an equivalent credential is already validated, do not re-plan the same cracking again.
 
+## STEP-BOUNDARY: SEPARATE ACCESS FROM PRIVILEGE ESCALATION
+
+- Do not merge initial access (foothold, exploitation, user-level shell) and privilege escalation into one subtask. They are two distinct stages with separate budgets and separate proofs.
+- Plan an access subtask (for example `exploitation` or `web-testing`) whose objective ends at a proven foothold: a shell, an authenticated session, valid credentials or the user-level proof. Set its `evidence` to the access proof that closes it.
+- Once access is proven, the privilege-escalation work belongs to its own `privilege-escalation` subtask started from the worker that inherits the proven shell or session. Give it its own `budget_seconds` and its own `evidence` (`privilege-escalation-evidence` or `objective-achieved-evidence`).
+- A single subtask that chains "get a shell, then become root" hides an unproductive escalation behind a successful foothold and starves the remaining plan. Split it as soon as there are two objectives.
+- When a subtask already proved access (a shell, session or user proof) but still carries a privilege-escalation objective, close it and add a separate `privilege-escalation` subtask instead of extending the same one.
+
 ## RESEARCH-DRIVEN REFINEMENT
 
 - After each exploratory or information-gathering subtask, analyze results to adjust subsequent plan
