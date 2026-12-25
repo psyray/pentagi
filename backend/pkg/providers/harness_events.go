@@ -164,6 +164,10 @@ func refinerPatchRejectReason(err error) string {
 		return "unblocks_missing"
 	case strings.Contains(msg, "coding/setup"):
 		return "coding_adds_limit"
+	case strings.Contains(msg, "credential-access/cracking subtasks"):
+		return "credential_adds_limit"
+	case strings.Contains(msg, "new subtasks per refinement round"):
+		return "adds_limit"
 	case strings.Contains(msg, "maximum is"):
 		return "operations_limit"
 	case strings.Contains(msg, "requires at least one field"):
@@ -179,12 +183,12 @@ func refinerPatchRejectReason(err error) string {
 // unblocks_present is true when at least one credential operation carries a
 // value; unblocks_missing counts the ones that do not.
 func refinerPatchDetail(patch tools.SubtaskPatch, accepted bool, reason string, err error) map[string]any {
-	credentialOps, withUnblocks, missing := patch.CredentialOperationStats()
+	_, withUnblocks, missing := patch.CredentialOperationStats()
 	detail := map[string]any{
 		"accepted":         accepted,
 		"reason":           reason,
 		"operations":       len(patch.Operations),
-		"credential_adds":  credentialOps,
+		"credential_adds":  patch.CredentialAddCount(),
 		"unblocks_present": withUnblocks > 0,
 		"unblocks_missing": missing,
 	}

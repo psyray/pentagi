@@ -225,6 +225,16 @@ func TestRefinerPatchRejectReason_ClassifiesFailureModes(t *testing.T) {
 			want: "coding_adds_limit",
 		},
 		{
+			name: "credential adds limit",
+			err:  errors.New("patch adds 2 credential-access/cracking subtasks, maximum is 1; add one bounded credential hypothesis per refinement round and pivot to another discovery vector"),
+			want: "credential_adds_limit",
+		},
+		{
+			name: "adds limit",
+			err:  errors.New("patch adds 3 subtasks, maximum is 2; add at most 2 new subtasks per refinement round and split the changes"),
+			want: "adds_limit",
+		},
+		{
 			name: "operations limit",
 			err:  errors.New("patch has 13 operations, maximum is 12; split the changes across refinement rounds"),
 			want: "operations_limit",
@@ -276,6 +286,22 @@ func TestRefinerPatchDetail_BuildsSchemaAndCountsCredentialOps(t *testing.T) {
 	assert.Equal(t, false, detail["unblocks_present"])
 	assert.Equal(t, 1, detail["unblocks_missing"])
 	assert.Equal(t, "operation 0: must state in unblocks", detail["error"])
+}
+
+func TestRefinerPatchDetail_CredentialAddsCountsAddsOnly(t *testing.T) {
+	t.Parallel()
+
+	id := int64(9)
+	patch := tools.SubtaskPatch{Operations: tools.SubtaskOperations{
+		{Op: tools.SubtaskOpAdd, Title: "Cred", Description: "recover the password", Type: "credential-access", Unblocks: "root via SSH"},
+		{Op: tools.SubtaskOpModify, ID: &id, Title: "Existing", Description: "update", Type: "credential-access", Unblocks: "new hypothesis"},
+	}}
+
+	detail := refinerPatchDetail(patch, true, "ok", nil)
+	assert.Equal(t, 2, detail["operations"])
+	assert.Equal(t, 1, detail["credential_adds"], "a modify is not an addition")
+	assert.Equal(t, true, detail["unblocks_present"])
+	assert.Equal(t, 0, detail["unblocks_missing"])
 }
 
 func TestRefinerPatchDetail_TruncatesLongErrorText(t *testing.T) {

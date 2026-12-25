@@ -546,6 +546,11 @@ const MaxRefinerCodingAddsPerPatch = 1
 // so the refiner cannot re-plan a spray of credential attacks.
 const MaxRefinerCredentialAddsPerPatch = 1
 
+// MaxRefinerAddsPerPatch caps how many subtasks the refiner may add in one
+// patch, whatever their type: the refiner adapts the plan, it does not rebuild
+// it. Larger additions are split across refinement rounds.
+const MaxRefinerAddsPerPatch = 2
+
 // credentialCrackingPattern recognizes cracking/brute-force subtasks by the
 // tools and actions they name, so the refiner cannot re-plan endless cracking
 // loops under a type other than credential-access.
@@ -604,6 +609,20 @@ func (sp SubtaskPatch) CredentialOperationStats() (ops, withUnblocks, missing in
 	return ops, withUnblocks, missing
 }
 
+// CredentialAddCount counts the add operations that introduce a credential-access
+// or cracking subtask, matching the quantity ValidateRefiner caps with
+// MaxRefinerCredentialAddsPerPatch. Modify operations are not additions.
+func (sp SubtaskPatch) CredentialAddCount() int {
+	count := 0
+	for _, op := range sp.Operations {
+		if op.Op == SubtaskOpAdd && op.isCredentialAccessOp() {
+			count++
+		}
+	}
+
+	return count
+}
+
 // ValidateRefiner validates a refiner patch and enforces the per-patch
 // operation bound; assistant plan patches are not subject to that bound.
 func (sp SubtaskPatch) ValidateRefiner() error {
@@ -634,6 +653,15 @@ func (sp SubtaskPatch) ValidateRefiner() error {
 	}
 	if credentialAdds > MaxRefinerCredentialAddsPerPatch {
 		return fmt.Errorf("patch adds %d credential-access/cracking subtasks, maximum is %d; add one bounded credential hypothesis per refinement round and pivot to another discovery vector", credentialAdds, MaxRefinerCredentialAddsPerPatch)
+	}
+	totalAdds := 0
+	for _, op := range sp.Operations {
+		if op.Op == SubtaskOpAdd {
+			totalAdds++
+		}
+	}
+	if totalAdds > MaxRefinerAddsPerPatch {
+		return fmt.Errorf("patch adds %d subtasks, maximum is %d; add at most %d new subtasks per refinement round and split the changes", totalAdds, MaxRefinerAddsPerPatch, MaxRefinerAddsPerPatch)
 	}
 	for i, op := range sp.Operations {
 		if !op.isCredentialAccessOp() {
