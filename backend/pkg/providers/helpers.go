@@ -1649,6 +1649,10 @@ type progressWatchdog struct {
 	triggerHadEvidence      bool
 	lastEvidenceFingerprint string
 	seenFacts               map[string]struct{}
+	// Evidence cadence thresholds, from PROGRESS_EVIDENCE_* (defaults 30/60/90).
+	evidenceNudgeCalls    int
+	evidenceAdvisoryCalls int
+	evidenceDeadEndCalls  int
 }
 
 // extractTargets pulls IPv4 addresses, URL hosts and known hostnames out of the
@@ -2082,16 +2086,40 @@ func (w *progressWatchdog) observeEvidence(signal subtaskProgressSignal, result 
 // watchdogEvidenceAdvisoryCalls, and a dead end at watchdogEvidenceDeadEndCalls.
 // The thresholds are cumulative: the counter is only cleared by new evidence, so
 // a loop keeps climbing through the cadence while a productive subtask resets it.
+func (w *progressWatchdog) evidenceNudgeThreshold() int {
+	if w.evidenceNudgeCalls > 0 {
+		return w.evidenceNudgeCalls
+	}
+
+	return watchdogEvidenceNudgeCalls
+}
+
+func (w *progressWatchdog) evidenceAdvisoryThreshold() int {
+	if w.evidenceAdvisoryCalls > 0 {
+		return w.evidenceAdvisoryCalls
+	}
+
+	return watchdogEvidenceAdvisoryCalls
+}
+
+func (w *progressWatchdog) evidenceDeadEndThreshold() int {
+	if w.evidenceDeadEndCalls > 0 {
+		return w.evidenceDeadEndCalls
+	}
+
+	return watchdogEvidenceDeadEndCalls
+}
+
 func (w *progressWatchdog) evidenceEscalation() watchdogAction {
-	if w.callsSinceEvidence < watchdogEvidenceNudgeCalls {
+	if w.callsSinceEvidence < w.evidenceNudgeThreshold() {
 		return watchdogContinue
 	}
 
 	action := watchdogContinue
 	switch {
-	case w.callsSinceEvidence >= watchdogEvidenceDeadEndCalls && w.nudges > 0 && (!w.adviserEnabled || w.advisories > 0):
+	case w.callsSinceEvidence >= w.evidenceDeadEndThreshold() && w.nudges > 0 && (!w.adviserEnabled || w.advisories > 0):
 		action = watchdogDeadEnd
-	case w.callsSinceEvidence >= watchdogEvidenceAdvisoryCalls && w.adviserEnabled && w.advisories == 0:
+	case w.callsSinceEvidence >= w.evidenceAdvisoryThreshold() && w.adviserEnabled && w.advisories == 0:
 		w.advisories++
 		action = watchdogAdvisory
 	case w.nudges == 0:
@@ -2490,6 +2518,9 @@ func (fp *flowProvider) newProgressWatchdogForAgent(
 		sameToolLimit:         sameToolLimit,
 		requiredStallWindows:  fp.progressStallWindows,
 		credentialAttackLimit: fp.progressCredentialAttackLimit,
+		evidenceNudgeCalls:    fp.progressEvidenceNudgeCalls,
+		evidenceAdvisoryCalls: fp.progressEvidenceAdvisoryCalls,
+		evidenceDeadEndCalls:  fp.progressEvidenceDeadEndCalls,
 		toolCounts:            map[string]int{},
 	}
 

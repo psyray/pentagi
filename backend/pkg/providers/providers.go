@@ -378,6 +378,9 @@ func (pc *providerController) NewFlowProvider(
 		progressBudgetFactor:          pc.cfg.ProgressBudgetFactor,
 		progressCredentialAttackLimit: pc.cfg.ProgressCredentialAttackLimit,
 		progressAdviserEnabled:        pc.cfg.ProgressAdviserEnabled,
+		progressEvidenceNudgeCalls:    pc.cfg.ProgressEvidenceNudgeCalls,
+		progressEvidenceAdvisoryCalls: pc.cfg.ProgressEvidenceAdvisoryCalls,
+		progressEvidenceDeadEndCalls:  pc.cfg.ProgressEvidenceDeadEndCalls,
 		adviserAbortLimit:             pc.cfg.AdviserAbortVerdictsBeforeStop,
 		buildMonitor: func() *executionMonitor {
 			return &executionMonitor{
@@ -447,6 +450,9 @@ func (pc *providerController) LoadFlowProvider(
 		progressBudgetFactor:          pc.cfg.ProgressBudgetFactor,
 		progressCredentialAttackLimit: pc.cfg.ProgressCredentialAttackLimit,
 		progressAdviserEnabled:        pc.cfg.ProgressAdviserEnabled,
+		progressEvidenceNudgeCalls:    pc.cfg.ProgressEvidenceNudgeCalls,
+		progressEvidenceAdvisoryCalls: pc.cfg.ProgressEvidenceAdvisoryCalls,
+		progressEvidenceDeadEndCalls:  pc.cfg.ProgressEvidenceDeadEndCalls,
 		adviserAbortLimit:             pc.cfg.AdviserAbortVerdictsBeforeStop,
 		buildMonitor: func() *executionMonitor {
 			return &executionMonitor{
@@ -539,6 +545,9 @@ func (pc *providerController) NewAssistantProvider(
 			progressBudgetFactor:          pc.cfg.ProgressBudgetFactor,
 			progressCredentialAttackLimit: pc.cfg.ProgressCredentialAttackLimit,
 			progressAdviserEnabled:        pc.cfg.ProgressAdviserEnabled,
+			progressEvidenceNudgeCalls:    pc.cfg.ProgressEvidenceNudgeCalls,
+			progressEvidenceAdvisoryCalls: pc.cfg.ProgressEvidenceAdvisoryCalls,
+			progressEvidenceDeadEndCalls:  pc.cfg.ProgressEvidenceDeadEndCalls,
 			adviserAbortLimit:             pc.cfg.AdviserAbortVerdictsBeforeStop,
 			buildMonitor: func() *executionMonitor {
 				return &executionMonitor{
@@ -609,6 +618,9 @@ func (pc *providerController) LoadAssistantProvider(
 			progressBudgetFactor:          pc.cfg.ProgressBudgetFactor,
 			progressCredentialAttackLimit: pc.cfg.ProgressCredentialAttackLimit,
 			progressAdviserEnabled:        pc.cfg.ProgressAdviserEnabled,
+			progressEvidenceNudgeCalls:    pc.cfg.ProgressEvidenceNudgeCalls,
+			progressEvidenceAdvisoryCalls: pc.cfg.ProgressEvidenceAdvisoryCalls,
+			progressEvidenceDeadEndCalls:  pc.cfg.ProgressEvidenceDeadEndCalls,
 			adviserAbortLimit:             pc.cfg.AdviserAbortVerdictsBeforeStop,
 			buildMonitor: func() *executionMonitor {
 				return &executionMonitor{

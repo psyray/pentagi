@@ -122,6 +122,35 @@ func TestProgressWatchdog_EvidenceCadenceResetsOnProof(t *testing.T) {
 	assert.Equal(t, 0, w.advisories, "the fresh evidence window restarted the cadence")
 }
 
+func TestProgressWatchdog_EvidenceThresholdsAreConfigurable(t *testing.T) {
+	t.Parallel()
+
+	w := testWatchdog()
+	w.stallCalls = 1000
+	w.repeatLimit = 1000
+	w.evidenceNudgeCalls = 3
+	w.evidenceAdvisoryCalls = 6
+	w.evidenceDeadEndCalls = 9
+
+	for i := 0; i < 2; i++ {
+		require.Equal(t, watchdogContinue, w.observe("terminal", localCallArgs(i), w.anchor.Add(time.Duration(i)*time.Second)))
+	}
+	require.Equal(t, watchdogNudge, w.observe("terminal", localCallArgs(2), w.anchor.Add(3*time.Second)),
+		"the configured nudge threshold fires")
+
+	for i := 3; i < 5; i++ {
+		require.Equal(t, watchdogContinue, w.observe("terminal", localCallArgs(i), w.anchor.Add(time.Duration(i)*time.Second)))
+	}
+	require.Equal(t, watchdogAdvisory, w.observe("terminal", localCallArgs(5), w.anchor.Add(6*time.Second)),
+		"the configured advisory threshold fires")
+
+	for i := 6; i < 8; i++ {
+		require.Equal(t, watchdogContinue, w.observe("terminal", localCallArgs(i), w.anchor.Add(time.Duration(i)*time.Second)))
+	}
+	require.Equal(t, watchdogDeadEnd, w.observe("terminal", localCallArgs(8), w.anchor.Add(9*time.Second)),
+		"the configured dead-end threshold fires")
+}
+
 func TestProgressWatchdog_NoEvidenceNudgeMessage(t *testing.T) {
 	t.Parallel()
 

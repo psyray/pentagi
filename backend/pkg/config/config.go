@@ -416,6 +416,12 @@ type Config struct {
 	// nudge. Zero disables the detector.
 	ProgressCredentialAttackLimit int  `env:"PROGRESS_CREDENTIAL_ATTACK_LIMIT" envDefault:"12"`
 	ProgressAdviserEnabled        bool `env:"PROGRESS_WATCHDOG_ADVISER" envDefault:"true"`
+	// ProgressEvidence*Calls drive the evidence cadence of a target subtask:
+	// evidence-free tool calls before a nudge, an adviser consultation and a dead
+	// end (P4.1). Real evidence or a new target fact resets the counter.
+	ProgressEvidenceNudgeCalls    int `env:"PROGRESS_EVIDENCE_NUDGE_CALLS" envDefault:"30"`
+	ProgressEvidenceAdvisoryCalls int `env:"PROGRESS_EVIDENCE_ADVISORY_CALLS" envDefault:"60"`
+	ProgressEvidenceDeadEndCalls  int `env:"PROGRESS_EVIDENCE_DEAD_END_CALLS" envDefault:"90"`
 
 	// LLMConcurrencyLimit bounds the number of concurrent model calls per provider
 	// across flows: 0 disables the limiter (default), a positive value is the
