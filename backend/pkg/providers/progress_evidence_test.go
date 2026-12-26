@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -269,6 +270,37 @@ func TestProgressObserverState_RoundTripsEvidenceFields(t *testing.T) {
 	assert.Equal(t, "ev-42", restored.lastEvidenceFingerprint)
 	// The restored fact set deduplicates a repeated fact identically.
 	require.False(t, restored.observeEvidence(subtaskProgressSignal{TargetFacing: true}, "uid=0(root)"))
+}
+
+func TestProgressWatchdog_InteractiveGUIProgressRearmsCadence(t *testing.T) {
+	t.Parallel()
+
+	args := json.RawMessage(`{"input":"export DISPLAY=:99; xdotool key Return; scrot -o /work/results/s2.png; tesseract /work/results/s2.png stdout"}`)
+	signal, ok := toolProgressSignal(tools.TerminalToolName, args, "Sign in\nKioskUser0")
+	require.True(t, ok)
+	assert.Equal(t, progressSignalKindEvidence, signal.Kind, "GUI progress is a progress signal")
+	assert.Equal(t, "interactive-session-progress", signal.Class)
+	require.True(t, isProgressEvidenceClass(signal.Class))
+
+	w := testWatchdog()
+	require.True(t, w.observeEvidence(signal, "Sign in\nKioskUser0"))
+	// The same screen state does not re-arm: a stuck loop still reaches the cadence.
+	require.False(t, w.observeEvidence(signal, "Sign in\nKioskUser0"))
+	// A new screen state re-arms the evidence window.
+	next, ok := toolProgressSignal(tools.TerminalToolName, args, "Desktop\nC:\\Users\\KioskUser0")
+	require.True(t, ok)
+	require.True(t, w.observeEvidence(next, "Desktop\nC:\\Users\\KioskUser0"))
+	assert.Equal(t, 2, w.evidenceTotal)
+
+	// A plain python import is not GUI progress.
+	py := json.RawMessage(`{"input":"python3 -c \"import json; print(1)\""}`)
+	pySignal, ok := toolProgressSignal(tools.TerminalToolName, py, "1")
+	require.True(t, ok)
+	assert.Equal(t, progressSignalKindOutput, pySignal.Kind)
+
+	// An empty result is not progress either.
+	_, ok = toolProgressSignal(tools.TerminalToolName, args, " ")
+	require.False(t, ok)
 }
 
 func TestProgressWatchdog_TargetFactsNeedTargetFacingOutput(t *testing.T) {

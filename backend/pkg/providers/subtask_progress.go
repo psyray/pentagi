@@ -112,6 +112,14 @@ func toolProgressSignal(toolName string, args json.RawMessage, result string) (s
 		}
 	}
 
+	// P4.24: an interactive GUI session (RDP/VNC/console) makes progress through its
+	// screen state, not through a shell or a flag. A terminal command that drives the
+	// GUI and yields a new observable output is progress: re-arm the evidence cadence
+	// so a legitimate kiosk/GUI breakout is not closed as a dead end (VulnEscape 7637).
+	if signal, ok := interactiveProgressSignal(name, fields, result); ok {
+		return signal, true
+	}
+
 	if name == tools.FileToolName || name == tools.TerminalToolName {
 		if path := artifactProgressPath(name, fields); path != "" {
 			return subtaskProgressSignal{
@@ -130,6 +138,45 @@ func toolProgressSignal(toolName string, args json.RawMessage, result string) (s
 	return subtaskProgressSignal{
 		Kind:        progressSignalKindOutput,
 		Fingerprint: outputFingerprint(name + "\x00" + result),
+		Tool:        name,
+	}, true
+}
+
+// progressInteractiveCommandRe matches the local command lines that drive an interactive
+// graphical session: X11/clipboard/screenshot/OCR tooling, RDP/VNC clients and an
+// explicit DISPLAY assignment. Deliberately tool-name based, so a plain `python3 -c
+// "import ..."` never matches. The observable change is proven by the result fingerprint
+// (a new screen state), not by the command alone.
+var progressInteractiveCommandRe = regexp.MustCompile(`(?i)(?:\bxdotool\b|\bscrot\b|\bmaim\b|\bxwd\b|\bxclip\b|\bxsel\b|\bwmctrl\b|\bxwininfo\b|\bxprop\b|\btesseract\b|\bxvfb\b|\bxvfb-run\b|\bxfreerdp3?\b|\bwlfreerdp\b|\bvncviewer\b|\bremmina\b|\bvncdotool\b|\bx11vnc\b|\bDISPLAY=:\d+)`)
+
+// interactiveProgressSignal reports a GUI session progress signal: a terminal call whose
+// command drives an interactive session and whose output is non-empty (a screenshot
+// decoded by OCR, a window listing, a clipboard read, ...). The fingerprint is the
+// normalized output, so an unchanged screen does not re-arm the cadence.
+func interactiveProgressSignal(name string, fields map[string]json.RawMessage, result string) (subtaskProgressSignal, bool) {
+	if name != tools.TerminalToolName {
+		return subtaskProgressSignal{}, false
+	}
+	raw, ok := fields["input"]
+	if !ok {
+		return subtaskProgressSignal{}, false
+	}
+	var command string
+	if err := json.Unmarshal(raw, &command); err != nil {
+		return subtaskProgressSignal{}, false
+	}
+	if !progressInteractiveCommandRe.MatchString(command) {
+		return subtaskProgressSignal{}, false
+	}
+	trimmed := strings.TrimSpace(result)
+	if trimmed == "" {
+		return subtaskProgressSignal{}, false
+	}
+
+	return subtaskProgressSignal{
+		Kind:        progressSignalKindEvidence,
+		Class:       "interactive-session-progress",
+		Fingerprint: outputFingerprint("interactive\x00" + trimmed),
 		Tool:        name,
 	}, true
 }
