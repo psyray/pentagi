@@ -56,6 +56,8 @@ type progressObserverState struct {
 	EvidenceNudgeCalls      int      `json:"evidence_nudge_calls,omitempty"`
 	EvidenceAdvisoryCalls   int      `json:"evidence_advisory_calls,omitempty"`
 	EvidenceDeadEndCalls    int      `json:"evidence_dead_end_calls,omitempty"`
+	CapabilityHintPending   bool     `json:"capability_hint_pending,omitempty"`
+	CapabilityHintSent      bool     `json:"capability_hint_sent,omitempty"`
 }
 
 // snapshotState captures a deep copy of the watchdog. A nil watchdog yields a
@@ -112,6 +114,8 @@ func (w *progressWatchdog) snapshotState() progressObserverState {
 		EvidenceNudgeCalls:      w.evidenceNudgeCalls,
 		EvidenceAdvisoryCalls:   w.evidenceAdvisoryCalls,
 		EvidenceDeadEndCalls:    w.evidenceDeadEndCalls,
+		CapabilityHintPending:   w.capabilityHintPending,
+		CapabilityHintSent:      w.capabilityHintSent,
 	}
 }
 
@@ -168,6 +172,8 @@ func (w *progressWatchdog) restoreState(state progressObserverState) {
 	w.evidenceNudgeCalls = state.EvidenceNudgeCalls
 	w.evidenceAdvisoryCalls = state.EvidenceAdvisoryCalls
 	w.evidenceDeadEndCalls = state.EvidenceDeadEndCalls
+	w.capabilityHintPending = state.CapabilityHintPending
+	w.capabilityHintSent = state.CapabilityHintSent
 }
 
 // newProgressWatchdogFromState rebuilds a watchdog from a persisted snapshot.

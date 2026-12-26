@@ -928,7 +928,23 @@ func (fp *flowProvider) execToolCall(
 		// P4.1: classify the raw output (structured evidence/credential plus new
 		// target facts) so only real proof re-arms the progress window.
 		signal, _ := toolProgressSignal(funcName, funcArgs, rawResponse)
+		// P4.22: only a call that actually acted on a declared target may
+		// contribute target facts; web search and local reads never do.
+		signal.TargetFacing = toolTouchesTarget(funcName, funcArgs, watchdog.targets)
 		watchdog.observeEvidence(signal, rawResponse)
+		// P4.22: when a fresh credential or session evidence is observed, inject
+		// the one-shot session-capability reminder right after the tool result.
+		if hint := watchdog.consumeCapabilityHint(); hint != "" {
+			response = formatWatchdogResponse(response, hint)
+			logger.WithFields(logrus.Fields{
+				"calls_total":    watchdog.callsTotal,
+				"evidence_total": watchdog.evidenceTotal,
+			}).Warn("session capability hint injected")
+			fp.recordHarnessEvent(ctx, taskID, subtaskID, chainID, string(optAgentType), harnessEventCapabilityHint, map[string]any{
+				"calls_total":    watchdog.callsTotal,
+				"evidence_total": watchdog.evidenceTotal,
+			})
+		}
 	}
 
 	// An explicit adviser consultation is a close signal source too. Without

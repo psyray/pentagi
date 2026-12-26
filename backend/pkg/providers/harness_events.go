@@ -25,6 +25,7 @@ const (
 	harnessEventAdviserConsult     = "adviser_consult"
 	harnessEventObserverNudge      = "observer_nudge"
 	harnessEventObserverAdvisory   = "observer_advisory"
+	harnessEventCapabilityHint     = "capability_hint"
 	harnessEventSubtaskOverrun     = "subtask_overrun"
 	harnessEventDeadEnd            = "dead_end"
 	harnessEventBackgroundJobStart = "background_job_start"

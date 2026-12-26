@@ -1650,6 +1650,10 @@ type progressWatchdog struct {
 	triggerHadEvidence      bool
 	lastEvidenceFingerprint string
 	seenFacts               map[string]struct{}
+	// P4.22: one-shot session-capability reminder, triggered by the first
+	// credential or session evidence observed on the subtask.
+	capabilityHintPending bool
+	capabilityHintSent    bool
 	// Evidence cadence thresholds, from PROGRESS_EVIDENCE_* (defaults 30/60/90).
 	evidenceNudgeCalls    int
 	evidenceAdvisoryCalls int
@@ -2054,6 +2058,7 @@ func (w *progressWatchdog) observeEvidence(signal subtaskProgressSignal, result 
 	}
 
 	fresh := false
+	credentialFresh := false
 	switch signal.Kind {
 	case progressSignalKindEvidence, progressSignalKindCredential:
 		// P4.18: only a positive, actionable evidence class re-arms. Negative and
@@ -2062,19 +2067,28 @@ func (w *progressWatchdog) observeEvidence(signal subtaskProgressSignal, result 
 		if signal.Fingerprint != "" && signal.Fingerprint != w.lastEvidenceFingerprint && isProgressEvidenceClass(signal.Class) {
 			w.lastEvidenceFingerprint = signal.Fingerprint
 			fresh = true
+			credentialFresh = signal.Kind == progressSignalKindCredential
 		}
 	}
-	for _, fact := range targetFacts(result) {
-		if w.seenFacts == nil {
-			w.seenFacts = map[string]struct{}{}
-		}
-		if _, ok := w.seenFacts[fact]; !ok {
-			w.seenFacts[fact] = struct{}{}
-			fresh = true
+	// P4.22: only a target-facing observation may contribute target facts. A web
+	// search page or a local file read is not a target observation even when it
+	// echoes a hostname, a port or a hex token.
+	if w.signalFactsAllowed(signal, result) {
+		for _, fact := range targetFacts(result) {
+			if w.seenFacts == nil {
+				w.seenFacts = map[string]struct{}{}
+			}
+			if _, ok := w.seenFacts[fact]; !ok {
+				w.seenFacts[fact] = struct{}{}
+				fresh = true
+			}
 		}
 	}
 	if !fresh {
 		return false
+	}
+	if credentialFresh && !w.capabilityHintSent {
+		w.capabilityHintPending = true
 	}
 
 	w.evidenceTotal++
@@ -2083,6 +2097,67 @@ func (w *progressWatchdog) observeEvidence(signal subtaskProgressSignal, result 
 	w.markProgress()
 
 	return true
+}
+
+// resultMentionsTarget reports whether a tool result names one of the declared
+// targets. It lets a script run through a generic wrapper (python3 probe.py)
+// contribute target facts when its output prints the target it probed.
+func resultMentionsTarget(result string, targets []string) bool {
+	if result == "" || len(targets) == 0 {
+		return false
+	}
+	lower := strings.ToLower(result)
+	for _, target := range targets {
+		target = strings.ToLower(strings.TrimSpace(target))
+		if target != "" && strings.Contains(lower, target) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// signalFactsAllowed reports whether the result may contribute target facts to
+// the progress window (P4.22). Structured evidence from a closing tool always
+// may. An output or artifact may only when the call acted on a declared target
+// (TargetFacing) or its result names a declared target; a web search or
+// knowledge-store output never may, even when it echoes a target token: a
+// documentation page or a stored guide is not a target observation.
+func (w *progressWatchdog) signalFactsAllowed(signal subtaskProgressSignal, result string) bool {
+	switch signal.Kind {
+	case progressSignalKindEvidence, progressSignalKindCredential:
+		return true
+	}
+	if signal.TargetFacing {
+		return true
+	}
+	if signal.Tool == tools.WebSearchToolName || isMetaProgressTool(signal.Tool) {
+		return false
+	}
+
+	return resultMentionsTarget(result, w.targets)
+}
+
+// sessionCapabilityHintMessage is the one-shot reminder injected when a session
+// or credential evidence is observed (P4.22). It is generic: it applies to a
+// web application, a service or a directory, and it points at the actions to
+// enumerate rather than at a product or a box.
+func sessionCapabilityHintMessage() string {
+	return `<session_capability_hint>
+An authenticated session or credential is now observed. Before more exploit research or cracking, run one bounded inventory of the actions this application, service or directory exposes: the identities it can manage (accounts, roles, password reset, impersonation, tokens), the storage mappings or shares of existing accounts (they reveal which paths the target reads, writes and serves), the upload, import and export features, and the settings that name a path or a command. Prefer the action whose effect lands where the objective is.
+</session_capability_hint>`
+}
+
+// consumeCapabilityHint returns the one-shot session-capability reminder exactly
+// once per subtask and marks it sent.
+func (w *progressWatchdog) consumeCapabilityHint() string {
+	if w == nil || !w.capabilityHintPending || w.capabilityHintSent {
+		return ""
+	}
+	w.capabilityHintPending = false
+	w.capabilityHintSent = true
+
+	return sessionCapabilityHintMessage()
 }
 
 // evidenceEscalation drives the evidence cadence of a target subtask: a nudge at

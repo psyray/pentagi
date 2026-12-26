@@ -74,13 +74,13 @@ func TestProgressWatchdog_ProgressResetsNudges(t *testing.T) {
 		fire(t, w, 100, 0)
 		require.Equal(t, 1, w.nudges)
 
-		w.observeEvidence(subtaskProgressSignal{}, "uid=0(root) gid=0(root)")
+		w.observeEvidence(subtaskProgressSignal{TargetFacing: true}, "uid=0(root) gid=0(root)")
 		assert.Equal(t, 0, w.callsSinceEvidence, "a new target fact resets the counter")
 		assert.Equal(t, 0, w.nudges, "a new target fact resets the escalation budget")
 
 		// Repeating the same fact does not count again.
 		w.callsSinceEvidence = 5
-		w.observeEvidence(subtaskProgressSignal{}, "uid=0(root) gid=0(root)")
+		w.observeEvidence(subtaskProgressSignal{TargetFacing: true}, "uid=0(root) gid=0(root)")
 		assert.Equal(t, 5, w.callsSinceEvidence, "an already seen fact does not re-arm the window")
 	})
 

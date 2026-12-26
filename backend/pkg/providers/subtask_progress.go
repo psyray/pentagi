@@ -30,6 +30,15 @@ type subtaskProgressSignal struct {
 	Fingerprint string
 	Paths       []string
 	SHA256      string
+	// Tool is the lowercase tool name that produced the signal. It lets the
+	// watchdog tell a target-facing observation from a meta or web output
+	// (P4.22).
+	Tool string
+	// TargetFacing reports whether the tool call itself acted on a declared
+	// target: a terminal command or browser URL naming a target on the same
+	// line. Only such a call may contribute target facts to the progress
+	// window (P4.22).
+	TargetFacing bool
 }
 
 // progressCredentialClassMarkers are the evidence class substrings that mark a
@@ -98,6 +107,7 @@ func toolProgressSignal(toolName string, args json.RawMessage, result string) (s
 
 	if raw, ok := fields["evidence"]; ok {
 		if signal, ok := evidenceProgressSignal(raw); ok {
+			signal.Tool = name
 			return signal, true
 		}
 	}
@@ -108,6 +118,7 @@ func toolProgressSignal(toolName string, args json.RawMessage, result string) (s
 				Kind:        progressSignalKindArtifact,
 				Fingerprint: progressSignalFingerprint(name, path, strings.TrimSpace(result)),
 				Paths:       []string{path},
+				Tool:        name,
 			}, true
 		}
 	}
@@ -119,6 +130,7 @@ func toolProgressSignal(toolName string, args json.RawMessage, result string) (s
 	return subtaskProgressSignal{
 		Kind:        progressSignalKindOutput,
 		Fingerprint: outputFingerprint(name + "\x00" + result),
+		Tool:        name,
 	}, true
 }
 

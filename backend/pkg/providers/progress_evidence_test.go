@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"pentagi/pkg/tools"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -103,8 +105,8 @@ func TestProgressWatchdog_ObserveEvidenceRearmsOnlyOnRealProof(t *testing.T) {
 	assert.Equal(t, 2, w.evidenceTotal, "noise evidence classes must not count as evidence")
 
 	// A new target fact re-arms and is deduplicated afterwards.
-	require.True(t, w.observeEvidence(subtaskProgressSignal{}, "uid=0(root)"))
-	require.False(t, w.observeEvidence(subtaskProgressSignal{}, "uid=0(root)"))
+	require.True(t, w.observeEvidence(subtaskProgressSignal{TargetFacing: true}, "uid=0(root)"))
+	require.False(t, w.observeEvidence(subtaskProgressSignal{TargetFacing: true}, "uid=0(root)"))
 }
 
 func TestIsProgressEvidenceClass(t *testing.T) {
@@ -145,7 +147,7 @@ func TestProgressWatchdog_EvidenceCadenceResetsOnProof(t *testing.T) {
 
 	// A new target fact re-arms the window: the counter is cleared back to 1
 	// after the next observation and no second trigger happens at 60.
-	w.observeEvidence(subtaskProgressSignal{}, "uid=0(root)")
+	w.observeEvidence(subtaskProgressSignal{TargetFacing: true}, "uid=0(root)")
 	for i := 0; i < 29; i++ {
 		require.Equal(t, watchdogContinue, w.observe("terminal", localCallArgs(100+i), w.anchor.Add(time.Duration(100+i)*time.Second)))
 	}
@@ -245,7 +247,7 @@ func TestProgressObserverState_RoundTripsEvidenceFields(t *testing.T) {
 	t.Parallel()
 
 	w := testWatchdog()
-	w.observeEvidence(subtaskProgressSignal{}, "uid=0(root)")
+	w.observeEvidence(subtaskProgressSignal{TargetFacing: true}, "uid=0(root)")
 	w.callsSinceEvidence = 42
 	w.evidenceTotal = 3
 	w.evidenceSinceTrigger = true
@@ -266,7 +268,64 @@ func TestProgressObserverState_RoundTripsEvidenceFields(t *testing.T) {
 	assert.True(t, restored.triggerHadEvidence)
 	assert.Equal(t, "ev-42", restored.lastEvidenceFingerprint)
 	// The restored fact set deduplicates a repeated fact identically.
-	require.False(t, restored.observeEvidence(subtaskProgressSignal{}, "uid=0(root)"))
+	require.False(t, restored.observeEvidence(subtaskProgressSignal{TargetFacing: true}, "uid=0(root)"))
+}
+
+func TestProgressWatchdog_TargetFactsNeedTargetFacingOutput(t *testing.T) {
+	t.Parallel()
+
+	w := testWatchdog()
+	// A web search page that echoes a host, port or credential token is not a
+	// target observation: its facts must never re-arm the evidence counter.
+	require.False(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindOutput, Tool: tools.WebSearchToolName},
+		"10.129.107.69:8080 22/tcp open ssh password: LeakedPass"))
+	assert.Equal(t, 0, w.evidenceTotal)
+
+	// A local analysis output without a target mention is not a target
+	// observation either.
+	require.False(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindOutput, Tool: tools.TerminalToolName},
+		"uid=0(root) gid=0(root)"))
+	assert.Equal(t, 0, w.evidenceTotal)
+
+	// A target-facing terminal call contributes its facts once.
+	require.True(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindOutput, Tool: tools.TerminalToolName, TargetFacing: true},
+		"uid=0(root) gid=0(root)"))
+	require.False(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindOutput, Tool: tools.TerminalToolName, TargetFacing: true},
+		"uid=0(root) gid=0(root)"))
+	assert.Equal(t, 1, w.evidenceTotal)
+
+	// A generic wrapper whose output prints the target still contributes facts.
+	require.True(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindOutput, Tool: tools.TerminalToolName},
+		"probe against 10.129.107.69:8080 returned 200"))
+}
+
+func TestProgressWatchdog_SessionCapabilityHintIsOneShot(t *testing.T) {
+	t.Parallel()
+
+	w := testWatchdog()
+	assert.Empty(t, w.consumeCapabilityHint(), "no hint before a credential is observed")
+
+	require.True(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindCredential, Class: "credential-evidence", Fingerprint: "c-1"}, ""))
+	first := w.consumeCapabilityHint()
+	require.Contains(t, first, "<session_capability_hint>")
+	require.Contains(t, first, "identities")
+	require.Contains(t, first, "storage mappings")
+	assert.Empty(t, w.consumeCapabilityHint(), "the hint is injected once per subtask")
+
+	// A later credential evidence does not re-inject it.
+	require.True(t, w.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindCredential, Class: "session-evidence", Fingerprint: "c-2"}, ""))
+	assert.Empty(t, w.consumeCapabilityHint())
+
+	// A generic (non-credential) evidence does not trigger the hint.
+	w2 := testWatchdog()
+	require.True(t, w2.observeEvidence(subtaskProgressSignal{Kind: progressSignalKindEvidence, Class: "flag", Fingerprint: "e-1"}, ""))
+	assert.Empty(t, w2.consumeCapabilityHint(), "a flag is not a session or credential")
+
+	// The one-shot flag survives a state snapshot/restore.
+	state := w.snapshotState()
+	restored := &progressWatchdog{}
+	restored.restoreState(state)
+	assert.Empty(t, restored.consumeCapabilityHint())
 }
 
 func localCallArgs(index int) []byte {

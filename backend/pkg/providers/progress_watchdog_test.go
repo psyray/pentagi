@@ -295,7 +295,7 @@ func TestProgressWatchdogCapsWithContinuousEvidence(t *testing.T) {
 		name, args := localCall(i)
 		w.observe(name, args, w.anchor.Add(time.Duration(i)*time.Second))
 		// A new target fact (a fresh uid) on every call resets the counter.
-		w.observeEvidence(subtaskProgressSignal{}, fmt.Sprintf("uid=%d(root)", i+1))
+		w.observeEvidence(subtaskProgressSignal{TargetFacing: true}, fmt.Sprintf("uid=%d(root)", i+1))
 	}
 
 	assert.Equal(t, 0, w.nudges, "a subtask that keeps producing evidence is never nudged")
