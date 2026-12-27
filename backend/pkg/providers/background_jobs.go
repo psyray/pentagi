@@ -2,6 +2,8 @@ package providers
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +14,10 @@ const (
 	backgroundJobDetailCommandLimit = 500
 	backgroundJobDetailTailLimit    = 1000
 )
+
+// backgroundJobExitCodeMarker matches the trailing marker the terminal tool
+// appends to a finished command output ("[exit code: N]").
+var backgroundJobExitCodeMarker = regexp.MustCompile(`\[exit code: (\d+)\]\s*$`)
 
 // backgroundJobStarted is the parsed form of the BACKGROUND_JOB_STARTED line
 // the terminal tool returns when it tracks a detached long-running command.
@@ -150,19 +156,55 @@ func backgroundJobReportMessage(report tools.BackgroundJobReport) string {
 	return b.String()
 }
 
+// backgroundJobExitCode parses the trailing "[exit code: N]" marker the
+// terminal tool appends to a finished command output. It returns (0, false)
+// when no numeric marker ends the output.
+func backgroundJobExitCode(output string) (int, bool) {
+	match := backgroundJobExitCodeMarker.FindStringSubmatch(strings.TrimSpace(output))
+	if len(match) != 2 {
+		return 0, false
+	}
+
+	code, err := strconv.Atoi(match[1])
+	if err != nil {
+		return 0, false
+	}
+
+	return code, true
+}
+
 // backgroundJobDoneDetail is the harness event payload of a finished job. The
 // command and the tail are truncated so the event row stays small, and the
-// task/subtask identity of the job owner travels with it.
+// task/subtask identity of the job owner travels with it. The reason explains
+// why the job ended (expired, ok, exit_<code> or error) and exit_code is only
+// set when the output carries a trailing marker, to avoid a null value.
 func backgroundJobDoneDetail(report tools.BackgroundJobReport) map[string]any {
 	detail := map[string]any{
 		"id":          report.ID,
 		"kind":        report.Kind,
 		"succeeded":   report.Succeeded,
+		"expired":     report.Expired,
 		"duration_ms": report.Duration.Milliseconds(),
 		"output_file": report.OutputFile,
 		"command":     backgroundJobTruncate(report.Command, backgroundJobDetailCommandLimit),
 		"tail":        backgroundJobTruncate(report.TailOutput, backgroundJobDetailTailLimit),
 	}
+	code, hasExitCode := backgroundJobExitCode(report.TailOutput)
+	if hasExitCode {
+		detail["exit_code"] = code
+	}
+
+	switch {
+	case report.Expired:
+		detail["reason"] = "expired"
+	case report.Succeeded:
+		detail["reason"] = "ok"
+	case hasExitCode:
+		detail["reason"] = fmt.Sprintf("exit_%d", code)
+	default:
+		detail["reason"] = "error"
+	}
+
 	if report.TaskID != nil {
 		detail["task_id"] = *report.TaskID
 	}
