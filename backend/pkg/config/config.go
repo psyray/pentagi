@@ -187,6 +187,14 @@ type Config struct {
 	LLMServerAPIType           string `env:"LLM_SERVER_API_TYPE"`
 	LLMServerAPIVersion        string `env:"LLM_SERVER_API_VERSION" envDefault:"2024-10-21"`
 
+	// === LLM cost: time-of-day discount (Ollama Cloud off-peak) ===
+	// Applies to every priced model. Peak = Monday-Friday, [StartUTC, EndUTC) UTC;
+	// every other moment (weekday nights, whole weekend) is off-peak. Factor <= 0
+	// or >= 1 disables the discount (default), keeping peak-only billing.
+	LLMOffPeakFactor float64 `env:"LLM_OFF_PEAK_FACTOR" envDefault:"0"`
+	LLMPeakStartUTC  int     `env:"LLM_PEAK_START_UTC" envDefault:"12"`
+	LLMPeakEndUTC    int     `env:"LLM_PEAK_END_UTC" envDefault:"18"`
+
 	// === LLM Provider: Ollama (Local/Remote) ===
 	OllamaServerURL               string `env:"OLLAMA_SERVER_URL"`
 	OllamaServerAPIKey            string `env:"OLLAMA_SERVER_API_KEY"`
