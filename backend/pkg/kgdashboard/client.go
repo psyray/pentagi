@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -56,6 +57,31 @@ func newNeo4jClient(uri, user, password, database string, maxConns int, timeout 
 	c.enabled.Store(true)
 	logrus.WithField("neo4j_uri", uri).Info("neo4j dashboard client connected")
 	return c, nil
+}
+
+// CheckConnectivity verifies Neo4j is reachable. It is used by the startup
+// dependency gate so the dashboard client is never created against an
+// unavailable database at boot.
+func CheckConnectivity(ctx context.Context, uri, user, password string, timeout time.Duration) error {
+	if strings.TrimSpace(uri) == "" {
+		return fmt.Errorf("neo4j uri is empty")
+	}
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+
+	driver, err := neo4j.NewDriverWithContext(uri, neo4j.BasicAuth(user, password, ""), func(c *neo4j.Config) {
+		c.SocketConnectTimeout = timeout
+		c.ConnectionAcquisitionTimeout = timeout
+	})
+	if err != nil {
+		return err
+	}
+	defer driver.Close(context.Background())
+
+	checkCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return driver.VerifyConnectivity(checkCtx)
 }
 
 // isEnabled reports whether the dashboard subsystem is currently usable.

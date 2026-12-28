@@ -261,8 +261,7 @@ func NewProviderController(
 		cfg.GraphitiEnabled && cfg.GraphitiURL != "",
 	)
 	if err != nil {
-		logrus.WithError(err).Warn("failed to initialize graphiti client, continuing without it")
-		graphitiClient = &graphiti.Client{}
+		return nil, fmt.Errorf("failed to initialize graphiti client: %w", err)
 	}
 
 	pc := &providerController{

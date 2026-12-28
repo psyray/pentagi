@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"pentagi/pkg/config"
@@ -55,6 +57,49 @@ func (c *langfuseClient) Shutdown(ctx context.Context) error {
 func (c *langfuseClient) ForceFlush(ctx context.Context) error {
 	if err := c.observer.ForceFlush(ctx); err != nil {
 		return fmt.Errorf("failed to force flush observer: %w", err)
+	}
+	return nil
+}
+
+// CheckLangfuseReady probes the Langfuse public health endpoint. It is used by
+// the startup dependency gate so PentAGI never starts with a disabled client.
+func CheckLangfuseReady(ctx context.Context, cfg *config.Config, timeout time.Duration) error {
+	if cfg == nil || strings.TrimSpace(cfg.LangfuseBaseURL) == "" {
+		return fmt.Errorf("langfuse base url is empty")
+	}
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+
+	httpClient := &http.Client{Timeout: timeout}
+	if cfg.ExternalSSLCAPath != "" || cfg.ExternalSSLInsecure {
+		caPool, err := system.GetSystemCertPool(cfg)
+		if err != nil {
+			return err
+		}
+		httpClient.Transport = &http.Transport{
+			TLSClientConfig: &tls.Config{
+				RootCAs:            caPool,
+				InsecureSkipVerify: cfg.ExternalSSLInsecure,
+			},
+		}
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		strings.TrimRight(cfg.LangfuseBaseURL, "/")+"/api/public/health", nil)
+	if err != nil {
+		return err
+	}
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("langfuse health check failed: %w", err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("langfuse health check returned status %d", resp.StatusCode)
 	}
 	return nil
 }
