@@ -105,6 +105,13 @@ func (c *CallUsage) Merge(other CallUsage) {
 }
 
 func (c *CallUsage) UpdateCost(price *PriceInfo) {
+	c.UpdateCostAt(price, time.Now())
+}
+
+// UpdateCostAt is UpdateCost with an explicit call timestamp, so a time-of-day
+// price policy (off-peak) can be exercised in tests. Callers that compute the
+// cost right after the response use UpdateCost.
+func (c *CallUsage) UpdateCostAt(price *PriceInfo, now time.Time) {
 	if price == nil {
 		return
 	}
@@ -118,16 +125,64 @@ func (c *CallUsage) UpdateCost(price *PriceInfo) {
 	if price.CacheRead == 0.0 && price.CacheWrite == 0.0 {
 		c.CostInput = float64(c.Input) * price.Input / 1e6
 		c.CostOutput = float64(c.Output) * price.Output / 1e6
-		return
+	} else {
+		// Calculation with cache
+		uncachedTokens := max(float64(c.Input-c.CacheRead-c.CacheWrite), 0.0)
+		cacheReadCost := float64(c.CacheRead) * price.CacheRead / 1e6
+		cacheWriteCost := float64(c.CacheWrite) * cmp.Or(price.CacheWrite, price.Input) / 1e6
+
+		c.CostInput = uncachedTokens*price.Input/1e6 + cacheReadCost + cacheWriteCost
+		c.CostOutput = float64(c.Output) * price.Output / 1e6
 	}
 
-	// Calculation with cache
-	uncachedTokens := max(float64(c.Input-c.CacheRead-c.CacheWrite), 0.0)
-	cacheReadCost := float64(c.CacheRead) * price.CacheRead / 1e6
-	cacheWriteCost := float64(c.CacheWrite) * cmp.Or(price.CacheWrite, price.Input) / 1e6
+	// Time-of-day discount (Ollama Cloud off-peak). Disabled by default.
+	if factor := offPeakPolicy.FactorAt(now); factor != 1.0 {
+		c.CostInput *= factor
+		c.CostOutput *= factor
+	}
+}
 
-	c.CostInput = uncachedTokens*price.Input/1e6 + cacheReadCost + cacheWriteCost
-	c.CostOutput = float64(c.Output) * price.Output / 1e6
+// OffPeakPolicy is a time-of-day price discount applied to a call's cost, for
+// example Ollama Cloud's off-peak tariff (roughly -50% outside the weekday
+// peak window). A zero Factor (or a Factor >= 1) disables the discount, so the
+// default keeps the historical peak-only billing.
+type OffPeakPolicy struct {
+	Factor       float64
+	PeakStartUTC int
+	PeakEndUTC   int
+}
+
+var offPeakPolicy OffPeakPolicy
+
+// SetOffPeakPolicy installs the process-wide off-peak policy. Called once at
+// startup from the LLM_OFF_PEAK_FACTOR / LLM_PEAK_START_UTC / LLM_PEAK_END_UTC
+// settings.
+func SetOffPeakPolicy(p OffPeakPolicy) {
+	offPeakPolicy = p
+}
+
+// GetOffPeakPolicy returns the installed off-peak policy.
+func GetOffPeakPolicy() OffPeakPolicy {
+	return offPeakPolicy
+}
+
+// FactorAt returns the price multiplier for a call made at t (UTC). The peak
+// window is Monday-Friday, PeakStartUTC <= hour < PeakEndUTC; every other
+// moment (weekday nights and the whole weekend) is off-peak.
+func (p OffPeakPolicy) FactorAt(t time.Time) float64 {
+	if p.Factor <= 0 || p.Factor >= 1 {
+		return 1.0
+	}
+
+	u := t.UTC()
+	if wd := u.Weekday(); wd == time.Saturday || wd == time.Sunday {
+		return p.Factor
+	}
+	if h := u.Hour(); h >= p.PeakStartUTC && h < p.PeakEndUTC {
+		return 1.0
+	}
+
+	return p.Factor
 }
 
 func (c *CallUsage) IsZero() bool {

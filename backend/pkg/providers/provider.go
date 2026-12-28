@@ -234,6 +234,9 @@ type flowProvider struct {
 	progressLocalRepeatLimit      int
 	progressBudgetFactor          int
 	progressCredentialAttackLimit int
+	progressEvidenceNudgeCalls    int
+	progressEvidenceAdvisoryCalls int
+	progressEvidenceDeadEndCalls  int
 	progressAdviserEnabled        bool
 	adviserAbortLimit             int
 

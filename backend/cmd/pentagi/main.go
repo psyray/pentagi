@@ -26,6 +26,7 @@ import (
 	obs "pentagi/pkg/observability"
 	"pentagi/pkg/observability/profiling"
 	"pentagi/pkg/providers"
+	"pentagi/pkg/providers/pconfig"
 	router "pentagi/pkg/server"
 	"pentagi/pkg/server/update"
 	"pentagi/pkg/templates"
@@ -64,6 +65,15 @@ func main() {
 		// it did not intend to own.
 		logrus.WithError(err).Fatal("Unable to load config")
 	}
+
+	// Install the off-peak pricing policy before any provider computes a cost.
+	// Disabled by default (factor 0): LLM_OFF_PEAK_FACTOR=0.5 turns on Ollama
+	// Cloud's off-peak discount outside the weekday peak window.
+	pconfig.SetOffPeakPolicy(pconfig.OffPeakPolicy{
+		Factor:       cfg.LLMOffPeakFactor,
+		PeakStartUTC: cfg.LLMPeakStartUTC,
+		PeakEndUTC:   cfg.LLMPeakEndUTC,
+	})
 
 	// Configure logrus log level based on DEBUG env variable
 	if cfg.Debug {

@@ -187,6 +187,14 @@ type Config struct {
 	LLMServerAPIType           string `env:"LLM_SERVER_API_TYPE"`
 	LLMServerAPIVersion        string `env:"LLM_SERVER_API_VERSION" envDefault:"2024-10-21"`
 
+	// === LLM cost: time-of-day discount (Ollama Cloud off-peak) ===
+	// Applies to every priced model. Peak = Monday-Friday, [StartUTC, EndUTC) UTC;
+	// every other moment (weekday nights, whole weekend) is off-peak. Factor <= 0
+	// or >= 1 disables the discount (default), keeping peak-only billing.
+	LLMOffPeakFactor float64 `env:"LLM_OFF_PEAK_FACTOR" envDefault:"0"`
+	LLMPeakStartUTC  int     `env:"LLM_PEAK_START_UTC" envDefault:"12"`
+	LLMPeakEndUTC    int     `env:"LLM_PEAK_END_UTC" envDefault:"18"`
+
 	// === LLM Provider: Ollama (Local/Remote) ===
 	OllamaServerURL               string `env:"OLLAMA_SERVER_URL"`
 	OllamaServerAPIKey            string `env:"OLLAMA_SERVER_API_KEY"`
@@ -416,6 +424,12 @@ type Config struct {
 	// nudge. Zero disables the detector.
 	ProgressCredentialAttackLimit int  `env:"PROGRESS_CREDENTIAL_ATTACK_LIMIT" envDefault:"12"`
 	ProgressAdviserEnabled        bool `env:"PROGRESS_WATCHDOG_ADVISER" envDefault:"true"`
+	// ProgressEvidence*Calls drive the evidence cadence of a target subtask:
+	// evidence-free tool calls before a nudge, an adviser consultation and a dead
+	// end (P4.1). Real evidence or a new target fact resets the counter.
+	ProgressEvidenceNudgeCalls    int `env:"PROGRESS_EVIDENCE_NUDGE_CALLS" envDefault:"30"`
+	ProgressEvidenceAdvisoryCalls int `env:"PROGRESS_EVIDENCE_ADVISORY_CALLS" envDefault:"60"`
+	ProgressEvidenceDeadEndCalls  int `env:"PROGRESS_EVIDENCE_DEAD_END_CALLS" envDefault:"90"`
 
 	// LLMConcurrencyLimit bounds the number of concurrent model calls per provider
 	// across flows: 0 disables the limiter (default), a positive value is the

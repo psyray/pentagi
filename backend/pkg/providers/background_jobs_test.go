@@ -113,8 +113,73 @@ func TestBackgroundJobDoneDetailTruncatesTheCommandAndTheTail(t *testing.T) {
 	assert.Equal(t, "/work/jobs/bg-3.log", detail["output_file"])
 	assert.Equal(t, int64(11), detail["task_id"])
 	assert.Equal(t, int64(22), detail["subtask_id"])
+	assert.Equal(t, "error", detail["reason"])
+	assert.Equal(t, false, detail["expired"])
+	assert.NotContains(t, detail, "exit_code")
 	assert.Len(t, []rune(detail["command"].(string)), backgroundJobDetailCommandLimit+3)
 	assert.Len(t, []rune(detail["tail"].(string)), backgroundJobDetailTailLimit+3)
+}
+
+func TestBackgroundJobDoneDetailExpiredAndExitCode(t *testing.T) {
+	tests := []struct {
+		name         string
+		report       tools.BackgroundJobReport
+		wantReason   string
+		wantExpired  bool
+		wantExitCode any
+	}{
+		{
+			name:        "an expired job",
+			report:      tools.BackgroundJobReport{ID: "bg-expired", Expired: true},
+			wantReason:  "expired",
+			wantExpired: true,
+		},
+		{
+			name:         "a successful job",
+			report:       tools.BackgroundJobReport{ID: "bg-ok", Succeeded: true, TailOutput: "done\n[exit code: 0]"},
+			wantReason:   "ok",
+			wantExpired:  false,
+			wantExitCode: 0,
+		},
+		{
+			name:         "a failed job carrying its exit code",
+			report:       tools.BackgroundJobReport{ID: "bg-143", Succeeded: false, TailOutput: "... done\n[exit code: 143]"},
+			wantReason:   "exit_143",
+			wantExpired:  false,
+			wantExitCode: 143,
+		},
+		{
+			name:        "a failed job without a trailing marker",
+			report:      tools.BackgroundJobReport{ID: "bg-error", Succeeded: false, TailOutput: "killed without marker"},
+			wantReason:  "error",
+			wantExpired: false,
+		},
+		{
+			name:        "a failed job with a non-numeric marker",
+			report:      tools.BackgroundJobReport{ID: "bg-junk", Succeeded: false, TailOutput: "output\n[exit code: abc]"},
+			wantReason:  "error",
+			wantExpired: false,
+		},
+		{
+			name:        "a failed job with a marker followed by trailing text",
+			report:      tools.BackgroundJobReport{ID: "bg-trailing", Succeeded: false, TailOutput: "[exit code: 2] trailing"},
+			wantReason:  "error",
+			wantExpired: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			detail := backgroundJobDoneDetail(tc.report)
+			assert.Equal(t, tc.wantReason, detail["reason"])
+			assert.Equal(t, tc.wantExpired, detail["expired"])
+			if tc.wantExitCode == nil {
+				assert.NotContains(t, detail, "exit_code")
+				return
+			}
+			assert.Equal(t, tc.wantExitCode, detail["exit_code"])
+		})
+	}
 }
 
 func TestBackgroundJobDoneDetailOmitsMissingOwnerIDs(t *testing.T) {

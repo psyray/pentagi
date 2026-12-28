@@ -485,12 +485,14 @@ func (cd *closureDetector) rejectWithReason(reason string) {
 	cd.persistState()
 }
 
-// outputFingerprint hashes a tool output for the idle-on-evidence check. The raw
-// trimmed output is hashed as-is: volatile digits or spacing only ever make the
-// fingerprint differ, which resets the idle count and keeps the subtask running
-// (the safe direction), never the opposite. Returns "" for empty output.
+// outputFingerprint hashes a tool output for the idle-on-evidence check and the
+// progress watchdog. The output is normalized first (P4.1): volatile tokens such
+// as timestamps, ANSI escapes, durations, PIDs and labeled nonces are rewritten
+// to placeholders so a loop that prints the same result with a new timestamp does
+// not produce a new fingerprint and re-arm the window forever. Returns "" for
+// empty output.
 func outputFingerprint(result string) string {
-	s := strings.TrimSpace(result)
+	s := strings.TrimSpace(normalizeProgressOutput(result))
 	if s == "" {
 		return ""
 	}
@@ -1510,9 +1512,56 @@ const (
 const (
 	watchdogMaxNudges        = 3
 	watchdogMaxAdvisories    = 3
-	watchdogMaxExtensions    = 2
+	watchdogMaxExtensions    = 1
 	watchdogMaxPollingStreak = 8
 )
+
+// Evidence cadence thresholds (P4.1): a target-facing subtask that produces no
+// new evidence nor new target fact for this many tool calls is nudged, then
+// asked to the adviser, then closed as a dead end. Real evidence or a new target
+// fact resets the counter; there is no hard cap while evidence keeps arriving.
+const (
+	watchdogEvidenceNudgeCalls    = 30
+	watchdogEvidenceAdvisoryCalls = 60
+	watchdogEvidenceDeadEndCalls  = 90
+)
+
+// adviserRabbitHoleNegations are phrases that negate a rabbit-hole verdict; they
+// are stripped before the positive signals are matched so "not a rabbit hole"
+// never closes a subtask.
+var adviserRabbitHoleNegations = []string{
+	"not a rabbit hole", "not in a rabbit hole", "isn't a rabbit hole", "is not a rabbit hole",
+	"no rabbit hole", "not a dead end", "not a dead-end", "not a deadend",
+}
+
+// adviserRabbitHoleSignals are the positive phrases that mark an adviser answer
+// as declaring the current approach a dead end with no new hypothesis (P4.2).
+var adviserRabbitHoleSignals = []string{
+	"rabbit hole", "rabbit_hole", "rabbit-hole",
+	"no new hypothesis", "no new approach", "no new idea", "no new avenue", "no new path",
+	"same hypothesis", "same approach", "dead end", "dead-end", "deadend",
+	"pas de nouvelle hypoth\u00e8se", "pas de nouvelle hypothese", "cul-de-sac",
+}
+
+// adviserSignalsRabbitHole reports whether an adviser answer declares the current
+// approach a rabbit hole / dead end without a new hypothesis. Such an answer must
+// not grant an extension and instead closes the subtask gracefully.
+func adviserSignalsRabbitHole(answer string) bool {
+	lower := strings.ToLower(answer)
+	if lower == "" {
+		return false
+	}
+	for _, neg := range adviserRabbitHoleNegations {
+		lower = strings.ReplaceAll(lower, neg, "")
+	}
+	for _, sig := range adviserRabbitHoleSignals {
+		if strings.Contains(lower, sig) {
+			return true
+		}
+	}
+
+	return false
+}
 
 var (
 	watchdogIPv4Re      = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
@@ -1577,6 +1626,7 @@ type progressWatchdog struct {
 	extensions            int
 	pollingStreak         int
 	deadEndPending        bool
+	deadEndSealed         bool
 	toolCounts            map[string]int
 	lastPath              string
 	pathRepeats           int
@@ -1590,6 +1640,24 @@ type progressWatchdog struct {
 	budgetFired           bool
 	contactSeen           bool
 	credentialAttackCount int
+
+	// Evidence-driven progress (P4.1): callsSinceEvidence counts observed tool
+	// calls since the last real evidence or new target fact. Plain target contact
+	// and generic output/artifact no longer re-arm the escalation budget.
+	callsSinceEvidence      int
+	evidenceTotal           int
+	evidenceSinceTrigger    bool
+	triggerHadEvidence      bool
+	lastEvidenceFingerprint string
+	seenFacts               map[string]struct{}
+	// P4.22: one-shot session-capability reminder, triggered by the first
+	// credential or session evidence observed on the subtask.
+	capabilityHintPending bool
+	capabilityHintSent    bool
+	// Evidence cadence thresholds, from PROGRESS_EVIDENCE_* (defaults 30/60/90).
+	evidenceNudgeCalls    int
+	evidenceAdvisoryCalls int
+	evidenceDeadEndCalls  int
 }
 
 // extractTargets pulls IPv4 addresses, URL hosts and known hostnames out of the
@@ -1838,6 +1906,12 @@ func isCredentialAttackCommand(name string, args []byte) bool {
 
 // observe records one tool call and reports the action the harness must take.
 // It performs no I/O and never returns an error: the observer is fail-open.
+//
+// Plain target contact resets only the local no-contact window and same-tool
+// streak. It is not new evidence (P4.1): the escalation budget and the evidence
+// counter keep running so an unproductive target loop is still caught by
+// evidenceEscalation. observeEvidence clears the counter when real evidence or
+// a new target fact arrives.
 func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watchdogAction {
 	if w == nil || !w.enabled {
 		return watchdogContinue
@@ -1874,18 +1948,16 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 		w.credentialAttackCount++
 	}
 
-	if !credentialAttack && toolTouchesTarget(name, args, w.targets) {
+	touchTarget := !credentialAttack && toolTouchesTarget(name, args, w.targets)
+	if touchTarget {
 		w.contactSeen = true
-		w.markProgress()
 		w.lastPath = ""
-
-		return watchdogContinue
 	}
 
 	expectsTarget := w.expectsTarget()
 
 	newArtifact := false
-	if !effectivePolling {
+	if !touchTarget && !effectivePolling {
 		if p := localArtifactPath(name, args); p != "" {
 			if p == w.lastPath {
 				w.pathRepeats++
@@ -1901,11 +1973,24 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 		}
 	}
 
-	if !expectsTarget && newArtifact {
-		// For subtasks with no target interaction (setup/coding/reporting) a new
-		// local artifact is the deterministic progress signal.
-		w.markProgress()
-		w.pathRepeats = 1
+	// P4.1: every observed call is evidence-free until observeEvidence clears it.
+	w.callsSinceEvidence++
+
+	if !expectsTarget {
+		if newArtifact {
+			// For subtasks with no target interaction (setup/coding/reporting) a new
+			// local artifact is the deterministic progress signal.
+			w.markProgress()
+			w.pathRepeats = 1
+		} else {
+			w.callsSinceContact++
+		}
+	} else if touchTarget {
+		// Contact resets only the local no-contact window and the same-tool
+		// streak; the escalation budget is reset by evidence, not by contact.
+		w.callsSinceContact = 0
+		w.stallWindows = 0
+		w.sameToolCount = 0
 	} else {
 		w.callsSinceContact++
 	}
@@ -1923,6 +2008,12 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 		w.lastTriggerReason = "credential_attack"
 
 		return w.nextAction()
+	}
+
+	if expectsTarget {
+		if action := w.evidenceEscalation(); action != watchdogContinue {
+			return action
+		}
 	}
 
 	if w.callsSinceContact >= clampWatchdogStall(w.stallCalls, w.callCap) {
@@ -1954,6 +2045,176 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 	}
 
 	return watchdogContinue
+}
+
+// observeEvidence applies the deterministic progress classification (P4.1) to the
+// watchdog. Only a structured evidence/credential signal with a new fingerprint
+// or a genuinely new target fact (uid, host/port, service, secret, flag) re-arms
+// the progress window. Generic output and artifact stay telemetry. Returns true
+// when the call carried new evidence.
+func (w *progressWatchdog) observeEvidence(signal subtaskProgressSignal, result string) bool {
+	if w == nil || !w.enabled {
+		return false
+	}
+
+	fresh := false
+	credentialFresh := false
+	switch signal.Kind {
+	case progressSignalKindEvidence, progressSignalKindCredential:
+		// P4.18: only a positive, actionable evidence class re-arms. Negative and
+		// generic classes (negative-result, recon-probe-output, command output,
+		// report, ...) stay telemetry and never reset the evidence counter.
+		if signal.Fingerprint != "" && signal.Fingerprint != w.lastEvidenceFingerprint && isProgressEvidenceClass(signal.Class) {
+			w.lastEvidenceFingerprint = signal.Fingerprint
+			fresh = true
+			credentialFresh = signal.Kind == progressSignalKindCredential
+		}
+	}
+	// P4.22: only a target-facing observation may contribute target facts. A web
+	// search page or a local file read is not a target observation even when it
+	// echoes a hostname, a port or a hex token.
+	if w.signalFactsAllowed(signal, result) {
+		for _, fact := range targetFacts(result) {
+			if w.seenFacts == nil {
+				w.seenFacts = map[string]struct{}{}
+			}
+			if _, ok := w.seenFacts[fact]; !ok {
+				w.seenFacts[fact] = struct{}{}
+				fresh = true
+			}
+		}
+	}
+	if !fresh {
+		return false
+	}
+	if credentialFresh && !w.capabilityHintSent {
+		w.capabilityHintPending = true
+	}
+
+	w.evidenceTotal++
+	w.evidenceSinceTrigger = true
+	w.callsSinceEvidence = 0
+	w.markProgress()
+
+	return true
+}
+
+// resultMentionsTarget reports whether a tool result names one of the declared
+// targets. It lets a script run through a generic wrapper (python3 probe.py)
+// contribute target facts when its output prints the target it probed.
+func resultMentionsTarget(result string, targets []string) bool {
+	if result == "" || len(targets) == 0 {
+		return false
+	}
+	lower := strings.ToLower(result)
+	for _, target := range targets {
+		target = strings.ToLower(strings.TrimSpace(target))
+		if target != "" && strings.Contains(lower, target) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// signalFactsAllowed reports whether the result may contribute target facts to
+// the progress window (P4.22). Structured evidence from a closing tool always
+// may. An output or artifact may only when the call acted on a declared target
+// (TargetFacing) or its result names a declared target; a web search or
+// knowledge-store output never may, even when it echoes a target token: a
+// documentation page or a stored guide is not a target observation.
+func (w *progressWatchdog) signalFactsAllowed(signal subtaskProgressSignal, result string) bool {
+	switch signal.Kind {
+	case progressSignalKindEvidence, progressSignalKindCredential:
+		return true
+	}
+	if signal.TargetFacing {
+		return true
+	}
+	if signal.Tool == tools.WebSearchToolName || isMetaProgressTool(signal.Tool) {
+		return false
+	}
+
+	return resultMentionsTarget(result, w.targets)
+}
+
+// sessionCapabilityHintMessage is the one-shot reminder injected when a session
+// or credential evidence is observed (P4.22). It is generic: it applies to a
+// web application, a service or a directory, and it points at the actions to
+// enumerate rather than at a product or a box.
+func sessionCapabilityHintMessage() string {
+	return `<session_capability_hint>
+An authenticated session or credential is now observed. Before more exploit research or cracking, run one bounded inventory of the actions this application, service or directory exposes: the identities it can manage (accounts, roles, password reset, impersonation, tokens), the storage mappings or shares of existing accounts (they reveal which paths the target reads, writes and serves), the upload, import and export features, and the settings that name a path or a command. Prefer the action whose effect lands where the objective is.
+</session_capability_hint>`
+}
+
+// consumeCapabilityHint returns the one-shot session-capability reminder exactly
+// once per subtask and marks it sent.
+func (w *progressWatchdog) consumeCapabilityHint() string {
+	if w == nil || !w.capabilityHintPending || w.capabilityHintSent {
+		return ""
+	}
+	w.capabilityHintPending = false
+	w.capabilityHintSent = true
+
+	return sessionCapabilityHintMessage()
+}
+
+// evidenceEscalation drives the evidence cadence of a target subtask: a nudge at
+// watchdogEvidenceNudgeCalls evidence-free calls, an adviser consultation at
+// watchdogEvidenceAdvisoryCalls, and a dead end at watchdogEvidenceDeadEndCalls.
+// The thresholds are cumulative: the counter is only cleared by new evidence, so
+// a loop keeps climbing through the cadence while a productive subtask resets it.
+func (w *progressWatchdog) evidenceNudgeThreshold() int {
+	if w.evidenceNudgeCalls > 0 {
+		return w.evidenceNudgeCalls
+	}
+
+	return watchdogEvidenceNudgeCalls
+}
+
+func (w *progressWatchdog) evidenceAdvisoryThreshold() int {
+	if w.evidenceAdvisoryCalls > 0 {
+		return w.evidenceAdvisoryCalls
+	}
+
+	return watchdogEvidenceAdvisoryCalls
+}
+
+func (w *progressWatchdog) evidenceDeadEndThreshold() int {
+	if w.evidenceDeadEndCalls > 0 {
+		return w.evidenceDeadEndCalls
+	}
+
+	return watchdogEvidenceDeadEndCalls
+}
+
+func (w *progressWatchdog) evidenceEscalation() watchdogAction {
+	if w.callsSinceEvidence < w.evidenceNudgeThreshold() {
+		return watchdogContinue
+	}
+
+	action := watchdogContinue
+	switch {
+	case w.callsSinceEvidence >= w.evidenceDeadEndThreshold() && w.nudges > 0 && (!w.adviserEnabled || w.advisories > 0):
+		action = watchdogDeadEnd
+	case w.callsSinceEvidence >= w.evidenceAdvisoryThreshold() && w.adviserEnabled && w.advisories == 0:
+		w.advisories++
+		action = watchdogAdvisory
+	case w.nudges == 0:
+		w.nudges++
+		action = watchdogNudge
+	}
+	if action == watchdogContinue {
+		return action
+	}
+
+	w.lastTriggerReason = "no_evidence"
+	w.lastTriggerCalls = w.callsSinceEvidence
+	w.triggerHadEvidence = w.evidenceSinceTrigger
+	w.evidenceSinceTrigger = false
+
+	return action
 }
 
 // observeResult records a tool result fingerprint. For a subtask that does not
@@ -1994,26 +2255,54 @@ func (w *progressWatchdog) markProgress() {
 }
 
 // grantExtension grants a bounded extension after a watchdog adviser verdict of
-// PLAN or EXEC: the nudge and advisory budgets start over, up to
-// watchdogMaxExtensions times per subtask.
-func (w *progressWatchdog) grantExtension() bool {
+// PLAN or EXEC. It is granted only when the adviser formulates a concrete new
+// hypothesis (a PLAN verdict) or when real evidence was observed since the last
+// escalation (P4.2), is bounded to watchdogMaxExtensions per subtask, and only
+// opens a fresh evidence window. It resets the nudge/advisory budget only when
+// proof backs the extension: without proof the escalation stays consumed so the
+// next evidence-free window still reaches the dead end.
+func (w *progressWatchdog) grantExtension(newHypothesis bool) bool {
 	if w == nil || w.extensions >= watchdogMaxExtensions {
 		return false
 	}
+	if !w.triggerHadEvidence && !newHypothesis {
+		return false
+	}
 	w.extensions++
-	w.nudges = 0
-	w.advisories = 0
+	w.callsSinceEvidence = 0
+	if w.triggerHadEvidence {
+		w.nudges = 0
+		w.advisories = 0
+	}
+	w.triggerHadEvidence = false
+	w.evidenceSinceTrigger = false
 
 	return true
 }
 
 // markDeadEndPending signals the performer loop that the watchdog declared a
-// dead end and the chain must close gracefully.
+// dead end and the chain must close gracefully. It also seals the dead end on
+// the subtask (P4.17) so the orchestrator cannot keep delegating on the same
+// subtask after a child chain was closed for lack of progress.
 func (w *progressWatchdog) markDeadEndPending() {
 	if w == nil {
 		return
 	}
 	w.deadEndPending = true
+	w.deadEndSealed = true
+}
+
+// isDelegationToolName reports whether a tool call delegates work to another
+// agent chain. After a dead end is sealed on a subtask, further delegation is
+// refused; advice, done and hack_result stay available so the orchestrator can
+// close the subtask cleanly.
+func isDelegationToolName(name string) bool {
+	switch name {
+	case tools.PentesterToolName, tools.CoderToolName, tools.MaintenanceToolName, tools.MemoristToolName, tools.SearchToolName:
+		return true
+	default:
+		return false
+	}
 }
 
 // consumeDeadEndPending reports whether a dead end was requested and clears it.
@@ -2034,6 +2323,8 @@ func (w *progressWatchdog) nextAction() watchdogAction {
 	w.stallWindows = 0
 	w.pathRepeats = 0
 	w.credentialAttackCount = 0
+	w.triggerHadEvidence = w.evidenceSinceTrigger
+	w.evidenceSinceTrigger = false
 
 	if w.adviserEnabled && w.advisories < w.nudges && w.advisories < watchdogMaxAdvisories {
 		w.advisories++
@@ -2065,10 +2356,10 @@ func (w *progressWatchdog) deadEndMessage() string {
 	}
 
 	return fmt.Sprintf(`<progress_watchdog>
-No progress after the nudge and advisory budget (subtask type: %s, title: %q, calls total: %d, nudges: %d, advisories: %d, extensions: %d, elapsed: %s).
+No progress after the nudge and advisory budget (subtask type: %s, title: %q, calls total: %d, calls since last evidence: %d, nudges: %d, advisories: %d, extensions: %d, elapsed: %s).
 Recent activity: %s.
 Stop now, preserve the evidence, and close this subtask as blocked, stating in one sentence why it is a dead end, or name a genuinely new hypothesis if one exists. Do not re-delegate the same approach.
-</progress_watchdog>`, w.typeOrUnspecified(), w.title, w.callsTotal, w.nudges, w.advisories, w.extensions, elapsed, w.recentSummary())
+</progress_watchdog>`, w.typeOrUnspecified(), w.title, w.callsTotal, w.callsSinceEvidence, w.nudges, w.advisories, w.extensions, elapsed, w.recentSummary())
 }
 
 func (w *progressWatchdog) nudgeMessage(now time.Time) string {
@@ -2080,6 +2371,18 @@ func (w *progressWatchdog) nudgeMessage(now time.Time) string {
 	if w.budgetSeconds > 0 {
 		budget = fmt.Sprintf("%ds", w.budgetSeconds)
 	}
+
+	// P4.1: the evidence-cadence nudge asks the agent to state its hypothesis and
+	// run the single deciding test, or close as a dead end, instead of repeating
+	// the same checks. It applies whether or not the subtask is touching a target.
+	if w.lastTriggerReason == "no_evidence" {
+		return fmt.Sprintf(`<progress_watchdog>
+No new evidence in the last %d tool calls (subtask type: %s, title: %q, calls total: %d, elapsed %s, planned budget %s).
+Recent activity: %s.
+No new uid, host/port, service, secret, flag or structured evidence was observed. State the current hypothesis and the observable that would confirm or refute it, then run the single test that decides it. If no such test remains, close this subtask as a dead end. Do not repeat the same checks or re-read the same local sources.
+</progress_watchdog>`, w.lastTriggerCalls, w.typeOrUnspecified(), w.title, w.callsTotal, elapsed, budget, w.recentSummary())
+	}
+
 	targets := w.targets
 	if len(targets) > 3 {
 		targets = targets[:3]
@@ -2124,6 +2427,10 @@ func (w *progressWatchdog) advisoryFacts(now time.Time) string {
 	budget := "none"
 	if w.budgetSeconds > 0 {
 		budget = fmt.Sprintf("%ds", w.budgetSeconds)
+	}
+
+	if w.lastTriggerReason == "no_evidence" {
+		return fmt.Sprintf("An agent has spent %d tool calls in subtask %q (type %s) without new evidence or a new target fact (no new uid, host/port, service, secret, flag or structured evidence). Elapsed %s, planned budget %s. Recent activity: %s. Assess whether a concrete new hypothesis remains; if the current approach is a rabbit hole with no new hypothesis, answer ABORT.", w.lastTriggerCalls, w.title, w.typeOrUnspecified(), elapsed, budget, w.recentSummary())
 	}
 
 	if !w.expectsTarget() {
@@ -2306,6 +2613,9 @@ func (fp *flowProvider) newProgressWatchdogForAgent(
 		sameToolLimit:         sameToolLimit,
 		requiredStallWindows:  fp.progressStallWindows,
 		credentialAttackLimit: fp.progressCredentialAttackLimit,
+		evidenceNudgeCalls:    fp.progressEvidenceNudgeCalls,
+		evidenceAdvisoryCalls: fp.progressEvidenceAdvisoryCalls,
+		evidenceDeadEndCalls:  fp.progressEvidenceDeadEndCalls,
 		toolCounts:            map[string]int{},
 	}
 

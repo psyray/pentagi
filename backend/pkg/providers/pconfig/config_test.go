@@ -167,6 +167,59 @@ func TestConfig_UpdateCost_BillsEachInputTokenOnce(t *testing.T) {
 	assert.InDelta(t, 3.0, usage.CostInput, 1e-9, "a price without cache_write bills cache writes at the input price")
 }
 
+func TestConfig_OffPeakPolicy_FactorAt(t *testing.T) {
+	peak := OffPeakPolicy{Factor: 0.5, PeakStartUTC: 12, PeakEndUTC: 18}
+	cases := []struct {
+		name string
+		time time.Time
+		want float64
+	}{
+		{"weekday peak", time.Date(2026, 12, 23, 13, 0, 0, 0, time.UTC), 1.0},
+		{"weekday peak start boundary", time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC), 1.0},
+		{"weekday just before peak", time.Date(2026, 12, 23, 11, 59, 0, 0, time.UTC), 0.5},
+		{"weekday peak end boundary is off-peak", time.Date(2026, 12, 23, 18, 0, 0, 0, time.UTC), 0.5},
+		{"weekday night", time.Date(2026, 12, 23, 2, 0, 0, 0, time.UTC), 0.5},
+		{"saturday peak hour is off-peak", time.Date(2026, 12, 26, 13, 0, 0, 0, time.UTC), 0.5},
+		{"sunday peak hour is off-peak", time.Date(2026, 12, 27, 13, 0, 0, 0, time.UTC), 0.5},
+		{"timezone is converted to UTC", time.Date(2026, 12, 23, 19, 0, 0, 0, time.FixedZone("CET", 3600)), 0.5},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.InDelta(t, tc.want, peak.FactorAt(tc.time), 1e-9)
+		})
+	}
+
+	assert.InDelta(t, 1.0, (OffPeakPolicy{}).FactorAt(time.Date(2026, 12, 27, 13, 0, 0, 0, time.UTC)), 1e-9,
+		"a zero factor disables the discount")
+	assert.InDelta(t, 1.0, (OffPeakPolicy{Factor: 1, PeakStartUTC: 12, PeakEndUTC: 18}).FactorAt(
+		time.Date(2026, 12, 27, 13, 0, 0, 0, time.UTC)), 1e-9, "a factor of 1 disables the discount")
+}
+
+func TestConfig_UpdateCostAt_AppliesOffPeakDiscount(t *testing.T) {
+	t.Cleanup(func() { SetOffPeakPolicy(OffPeakPolicy{}) })
+	SetOffPeakPolicy(OffPeakPolicy{Factor: 0.5, PeakStartUTC: 12, PeakEndUTC: 18})
+
+	price := PriceInfo{Input: 3, Output: 15}
+	weekdayPeak := time.Date(2026, 12, 23, 13, 0, 0, 0, time.UTC)
+	sunday := time.Date(2026, 12, 27, 13, 0, 0, 0, time.UTC)
+
+	peak := CallUsage{Input: 1_000_000, Output: 1_000_000}
+	peak.UpdateCostAt(&price, weekdayPeak)
+	assert.InDelta(t, 3.0, peak.CostInput, 1e-9)
+	assert.InDelta(t, 15.0, peak.CostOutput, 1e-9)
+
+	offPeak := CallUsage{Input: 1_000_000, Output: 1_000_000}
+	offPeak.UpdateCostAt(&price, sunday)
+	assert.InDelta(t, 1.5, offPeak.CostInput, 1e-9)
+	assert.InDelta(t, 7.5, offPeak.CostOutput, 1e-9)
+
+	// A provider-supplied cost (OpenRouter) is never discounted.
+	upstream := CallUsage{Input: 1_000_000, CostInput: 2.0, CostOutput: 4.0}
+	upstream.UpdateCostAt(&price, sunday)
+	assert.InDelta(t, 2.0, upstream.CostInput, 1e-9)
+	assert.InDelta(t, 4.0, upstream.CostOutput, 1e-9)
+}
+
 func TestConfig_AllAgentTypes_MatchesTheConfigStruct(t *testing.T) {
 	fields := configAgentFields(t)
 
