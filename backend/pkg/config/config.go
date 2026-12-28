@@ -355,6 +355,16 @@ type Config struct {
 	LangfusePublicKey string `env:"LANGFUSE_PUBLIC_KEY"`
 	LangfuseSecretKey string `env:"LANGFUSE_SECRET_KEY"`
 
+	// === Startup dependency gate ===
+	// Optional stacks enabled in the configuration (Langfuse via
+	// LANGFUSE_BASE_URL, Graphiti via GRAPHITI_ENABLED+GRAPHITI_URL, Neo4j via
+	// NEO4J_URI with Graphiti) must answer before the server starts. PentAGI
+	// initialises those clients once; a boot race used to leave them disabled
+	// for the whole process lifetime (incidents 2026-11-27 and 2026-12-28).
+	// A timeout of 0 waits indefinitely until ready or shutdown.
+	StartupDependencyTimeoutSeconds int `env:"STARTUP_DEPENDENCY_TIMEOUT_SECONDS" envDefault:"300"`
+	StartupDependencyRetrySeconds   int `env:"STARTUP_DEPENDENCY_RETRY_INTERVAL_SECONDS" envDefault:"3"`
+
 	// === Knowledge Graph: Graphiti + Neo4j ===
 	GraphitiEnabled bool `env:"GRAPHITI_ENABLED" envDefault:"false"`
 	// GraphitiTimeout bounds one Graphiti call (search, batch extraction, outbox

@@ -165,6 +165,7 @@ func clearConfigEnv(t *testing.T) {
 		"PROXY_URL", "EXTERNAL_SSL_CA_PATH", "EXTERNAL_SSL_INSECURE", "HTTP_CLIENT_TIMEOUT",
 		"OTEL_HOST", "LANGFUSE_BASE_URL", "LANGFUSE_PROJECT_ID", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY",
 		"GRAPHITI_ENABLED", "GRAPHITI_TIMEOUT", "GRAPHITI_URL",
+		"STARTUP_DEPENDENCY_TIMEOUT_SECONDS", "STARTUP_DEPENDENCY_RETRY_INTERVAL_SECONDS",
 		"EXECUTION_MONITOR_ENABLED", "EXECUTION_MONITOR_SAME_TOOL_LIMIT", "EXECUTION_MONITOR_TOTAL_TOOL_LIMIT", "LLM_CONCURRENCY_LIMIT", "SUBTASK_WORKSPACE_ISOLATION",
 		"MAX_GENERAL_AGENT_TOOL_CALLS", "MAX_LIMITED_AGENT_TOOL_CALLS",
 		"AGENT_PLANNING_STEP_ENABLED",
@@ -190,6 +191,8 @@ func TestConfig_NewConfig_FillsDefaultsForAnEmptyEnvironment(t *testing.T) {
 	assert.Nil(t, config.StaticURL)
 	assert.Equal(t, []string{"*"}, config.CorsOrigins)
 	assert.Equal(t, 600, config.HTTPClientTimeout)
+	assert.Equal(t, 300, config.StartupDependencyTimeoutSeconds)
+	assert.Equal(t, 3, config.StartupDependencyRetrySeconds)
 	assert.Equal(t, 1200, config.TerminalToolTimeout)
 	assert.Equal(t, "debian:latest", config.DockerDefaultImage)
 	assert.Equal(t, "vxcontrol/kali-linux", config.DockerDefaultImageForPentest)

@@ -94,12 +94,23 @@ func main() {
 		"installation_id": cfg.InstallationID,
 	}).Info("Instance identity")
 
+	// Wait for the optional stacks enabled in the configuration before any
+	// client is initialized. PentAGI used to lose the boot race against
+	// Graphiti and Langfuse and then ran the whole process with both clients
+	// disabled (incidents 2026-11-27 and 2026-12-28).
+	if err := waitForStartupDependencies(ctx, cfg); err != nil {
+		if ctx.Err() != nil {
+			logrus.Info("Shutdown requested before startup dependencies were ready")
+			return
+		}
+		logrus.WithError(err).Fatal("Required startup dependencies are not ready")
+	}
+
 	// Telemetry is optional — degrade to a no-op observer on init failure so an
 	// unreachable collector can't take the app down.
 	lfclient, err := obs.NewLangfuseClient(ctx, cfg)
 	if err != nil && !errors.Is(err, obs.ErrNotConfigured) {
-		logrus.WithError(err).Warn("langfuse telemetry disabled: client init failed")
-		lfclient = nil
+		logrus.WithError(err).Fatal("langfuse telemetry client initialization failed")
 	}
 
 	otelclient, err := obs.NewTelemetryClient(ctx, cfg)
