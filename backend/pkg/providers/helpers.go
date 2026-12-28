@@ -1510,10 +1510,13 @@ const (
 )
 
 const (
-	watchdogMaxNudges        = 3
-	watchdogMaxAdvisories    = 3
-	watchdogMaxExtensions    = 1
-	watchdogMaxPollingStreak = 8
+	watchdogMaxNudges            = 3
+	watchdogMaxAdvisories        = 3
+	watchdogMaxExtensions        = 1
+	watchdogMaxPollingStreak     = 8
+	watchdogCrackingPollNudge    = 4
+	watchdogCrackingPollAdvisory = 8
+	watchdogCrackingPollDeadEnd  = 12
 )
 
 // Evidence cadence thresholds (P4.1): a target-facing subtask that produces no
@@ -1571,6 +1574,11 @@ var (
 	// watchdogPollingCommandRe matches the local commands an agent legitimately
 	// runs while a detached scan finishes: process/PID checks and output polling.
 	watchdogPollingCommandRe = regexp.MustCompile(`(?i)(?:^|[|&;]\s*)(?:tail|ps|pgrep|pstree|jobs|wait|sleep|watch)(?:\s|$)|kill\s+-0\b|/proc/[0-9]+/`)
+	// watchdogCrackingPollRe matches commands that only poll a cracking job:
+	// showing a crack, reading the potfile, checking the cracker process or its
+	// log. Unlike the anchored generic polling regex it also matches when the
+	// command is wrapped (for example inside a remote command helper).
+	watchdogCrackingPollRe = regexp.MustCompile(`(?i)(?:\bhashcat\b[^\n]*(?:--show\b|--status\b|--left\b))|(?:\bjohn\b[^\n]*--show\b)|(?:\b(?:cat|grep|head|tail|less|wc|ls)\b[^\n]*(?:potfile\b|\.pot\b|(?:hashcat|john)[^\n]*\.log\b))|(?:\b(?:pgrep|ps|pstree|watch|sleep|kill\s+-0|tail)\b[^\n]*\b(?:hashcat|john)\b)|(?:\b(?:hashcat|john)\b[^\n]*\b(?:pgrep|ps|pstree|watch|sleep|tail)\b)`)
 	// watchdogCredentialAttackRe matches command lines that run a
 	// credential-attack or password-cracking tool. Content-discovery wordlist
 	// tools (ffuf, gobuster, wfuzz) and plain -w flags are deliberately excluded:
@@ -1625,6 +1633,8 @@ type progressWatchdog struct {
 	advisories            int
 	extensions            int
 	pollingStreak         int
+	crackingPollCount     int
+	crackingPollStage     int
 	deadEndPending        bool
 	deadEndSealed         bool
 	toolCounts            map[string]int
@@ -1893,6 +1903,18 @@ func isPollingCommand(name string, args []byte) bool {
 	}
 }
 
+// isCrackingPollCommand reports whether a terminal call only polls a running
+// cracking job: showing cracks, reading the potfile or checking the cracker
+// process/log. The harness injects the result when the background job ends, so
+// repeated polling is a bounded detour, not progress.
+func isCrackingPollCommand(name string, args []byte) bool {
+	if name != tools.TerminalToolName {
+		return false
+	}
+
+	return watchdogCrackingPollRe.MatchString(toolArgsText(args))
+}
+
 // isCredentialAttackCommand reports whether a terminal call runs a
 // credential-attack or password-cracking tool. Such calls count toward a
 // streak that pushes the agent to pivot to discovery instead of brute-forcing.
@@ -1923,7 +1945,8 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 	}
 	w.toolCounts[name]++
 
-	polling := isPollingCommand(name, args)
+	crackingPoll := isCrackingPollCommand(name, args)
+	polling := isPollingCommand(name, args) || crackingPoll
 	if polling {
 		w.pollingStreak++
 	} else {
@@ -1943,12 +1966,21 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 		w.sameToolCount = 1
 	}
 
-	credentialAttack := isCredentialAttackCommand(name, args)
+	credentialAttack := isCredentialAttackCommand(name, args) && !crackingPoll
 	if credentialAttack {
 		w.credentialAttackCount++
+		// A new cracking launch starts a fresh polling budget for this job.
+		w.crackingPollCount = 0
+		w.crackingPollStage = 0
+	}
+	if crackingPoll {
+		w.crackingPollCount++
+		if action, ok := w.crackingPollEscalation(); ok {
+			return action
+		}
 	}
 
-	touchTarget := !credentialAttack && toolTouchesTarget(name, args, w.targets)
+	touchTarget := !credentialAttack && !crackingPoll && toolTouchesTarget(name, args, w.targets)
 	if touchTarget {
 		w.contactSeen = true
 		w.lastPath = ""
@@ -2248,6 +2280,8 @@ func (w *progressWatchdog) markProgress() {
 	w.pathRepeats = 0
 	w.sameToolCount = 0
 	w.pollingStreak = 0
+	w.crackingPollCount = 0
+	w.crackingPollStage = 0
 	w.nudges = 0
 	w.advisories = 0
 	w.deadEndPending = false
@@ -2270,6 +2304,8 @@ func (w *progressWatchdog) grantExtension(newHypothesis bool) bool {
 	}
 	w.extensions++
 	w.callsSinceEvidence = 0
+	w.crackingPollCount = 0
+	w.crackingPollStage = 0
 	if w.triggerHadEvidence {
 		w.nudges = 0
 		w.advisories = 0
@@ -2347,6 +2383,33 @@ func (w *progressWatchdog) nextAction() watchdogAction {
 	return watchdogDeadEnd
 }
 
+// crackingPollEscalation escalates a repeated polling of a cracking job in
+// bounded steps: a nudge on the fourth cumulative poll, an adviser advisory on
+// the eighth, and a graceful dead end on the twelfth, until a new cracking
+// launch, a genuine progress signal or an extension resets the counter.
+func (w *progressWatchdog) crackingPollEscalation() (watchdogAction, bool) {
+	if w == nil {
+		return watchdogContinue, false
+	}
+	switch {
+	case w.crackingPollStage == 0 && w.crackingPollCount >= watchdogCrackingPollNudge:
+		w.crackingPollStage = 1
+	case w.crackingPollStage == 1 && w.crackingPollCount >= watchdogCrackingPollAdvisory:
+		w.crackingPollStage = 2
+	case w.crackingPollStage == 2 && w.crackingPollCount >= watchdogCrackingPollDeadEnd:
+		w.crackingPollStage = 3
+	default:
+		return watchdogContinue, false
+	}
+	w.lastTriggerReason = "cracking_polling"
+	if w.crackingPollStage == 3 {
+		w.nudges = watchdogMaxNudges
+		w.advisories = watchdogMaxAdvisories
+	}
+
+	return w.nextAction(), true
+}
+
 // deadEndMessage tells the agent that the watchdog gave up on this approach and
 // asks for a graceful, evidence-preserving closure of the subtask.
 func (w *progressWatchdog) deadEndMessage() string {
@@ -2399,6 +2462,9 @@ No new uid, host/port, service, secret, flag or structured evidence was observed
 	case "credential_attack":
 		reason = " (credential attacks repeated without a result; pivot to discovery)"
 		pivotGuidance = "\nBrute-forcing and password attacks are rarely the entry point. Stop spending this subtask on blind credential attacks: pivot to discovery (enumerate accounts and services, exposed files/git/config, default or anonymous services, vhosts/subdomains, version to CVE, application logic). Send offline cracking to a background job instead of blocking on it."
+	case "cracking_polling":
+		reason = fmt.Sprintf(" (cracking job polled %d times without a new result; stop polling)", w.crackingPollCount)
+		pivotGuidance = "\nStop polling the cracking job (hashcat/john --show, potfile, process check, log tail). A detached cracking job runs to its bounded cap on its own and the harness injects its result when it finishes. Do not call the cracker or read its potfile/log again in this subtask: work on another hypothesis or close this path."
 	}
 
 	if !w.expectsTarget() {
