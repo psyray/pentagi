@@ -119,13 +119,13 @@ func TestObserveSubtaskOverrun_EmitsOnceAfterTwiceThePlannedBudget(t *testing.T)
 	t0 := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	ctx := withSubtaskLedger(context.Background(), newSubtaskLedgerAt(time.Hour, 0, t0))
 
-	fp.observeSubtaskOverrunAt(ctx, &task, &subtask, 123, "pentester", 900, time.Time{}, t0)
+	fp.observeSubtaskOverrunAt(ctx, &task, &subtask, 123, "pentester", 900, t0)
 	assert.Empty(t, sink.events, "recording the start emits nothing")
 
-	fp.observeSubtaskOverrunAt(ctx, &task, &subtask, 123, "pentester", 900, time.Time{}, t0.Add(1799*time.Second))
+	fp.observeSubtaskOverrunAt(ctx, &task, &subtask, 123, "pentester", 900, t0.Add(1799*time.Second))
 	assert.Empty(t, sink.events, "below twice the planned budget nothing is reported")
 
-	fp.observeSubtaskOverrunAt(ctx, &task, &subtask, 123, "pentester", 900, time.Time{}, t0.Add(1800*time.Second))
+	fp.observeSubtaskOverrunAt(ctx, &task, &subtask, 123, "pentester", 900, t0.Add(1800*time.Second))
 	require.Len(t, sink.events, 1)
 	ev := sink.events[0]
 	assert.Equal(t, harnessEventSubtaskOverrun, ev.EventType)
@@ -137,38 +137,40 @@ func TestObserveSubtaskOverrun_EmitsOnceAfterTwiceThePlannedBudget(t *testing.T)
 	assert.Equal(t, float64(2), detail["ratio"])
 
 	// One event per subtask, even much later.
-	fp.observeSubtaskOverrunAt(ctx, &task, &subtask, 123, "pentester", 900, time.Time{}, t0.Add(3000*time.Second))
+	fp.observeSubtaskOverrunAt(ctx, &task, &subtask, 123, "pentester", 900, t0.Add(3000*time.Second))
 	assert.Len(t, sink.events, 1, "overrun must be reported once per subtask")
 }
 
-func TestObserveSubtaskOverrun_UsesCreatedAtAsWallClockAnchor(t *testing.T) {
+func TestObserveSubtaskOverrun_IgnoresCreatedAtQueueWait(t *testing.T) {
 	sink := &harnessEventFakeSink{}
 	fp := &flowProvider{flowID: 42, harnessEvents: sink}
 	task, subtask := int64(7), int64(9)
-	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
-	createdAt := now.Add(-time.Hour) // 3600 s, four times the 900 s budget
-	ctx := withSubtaskLedger(context.Background(), newSubtaskLedgerAt(time.Hour, 0, now))
+	start := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	ctx := withSubtaskLedger(context.Background(), newSubtaskLedgerAt(time.Hour, 0, start))
 
-	fp.observeSubtaskOverrunAt(ctx, &task, &subtask, 123, "pentester", 900, createdAt, now)
-	require.Len(t, sink.events, 1, "a subtask already over twice its budget on the first observation emits immediately")
+	fp.observeSubtaskOverrunAt(ctx, &task, &subtask, 123, "pentester", 900, start)
+	assert.Empty(t, sink.events, "queue wait must not count as an overrun")
+
+	fp.observeSubtaskOverrunAt(ctx, &task, &subtask, 123, "pentester", 900, start.Add(1800*time.Second))
+	require.Len(t, sink.events, 1)
 	var detail map[string]any
 	require.NoError(t, json.Unmarshal(sink.events[0].Detail, &detail))
-	assert.Equal(t, float64(3600), detail["elapsed_seconds"])
-	assert.Equal(t, float64(4), detail["ratio"])
+	assert.Equal(t, float64(1800), detail["elapsed_seconds"])
+	assert.Equal(t, float64(2), detail["ratio"])
 }
 
-func TestObserveSubtaskOverrun_FutureCreatedAtFallsBackToFirstObservation(t *testing.T) {
+func TestObserveSubtaskOverrun_FutureStartFallsBackToNow(t *testing.T) {
 	sink := &harnessEventFakeSink{}
 	fp := &flowProvider{flowID: 42, harnessEvents: sink}
 	task, subtask := int64(7), int64(9)
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
-	ctx := withSubtaskLedger(context.Background(), newSubtaskLedgerAt(time.Hour, 0, now))
+	ctx := withSubtaskLedger(context.Background(), newSubtaskLedgerAt(time.Hour, 0, now.Add(time.Hour)))
 
-	fp.observeSubtaskOverrunAt(ctx, &task, &subtask, 123, "pentester", 900, now.Add(time.Hour), now)
-	assert.Empty(t, sink.events, "a creation time in the future falls back to the first observation")
+	fp.observeSubtaskOverrunAt(ctx, &task, &subtask, 123, "pentester", 900, now)
+	assert.Empty(t, sink.events, "a start time in the future falls back to the current observation")
 }
 
-func TestObserveSubtaskOverrun_LoadsCreatedAtFromSubtask(t *testing.T) {
+func TestObserveSubtaskOverrun_DoesNotUseCreatedAtFromSubtask(t *testing.T) {
 	sink := &harnessEventFakeSink{}
 	created := time.Now().Add(-time.Hour)
 	fp := &flowProvider{
@@ -183,7 +185,33 @@ func TestObserveSubtaskOverrun_LoadsCreatedAtFromSubtask(t *testing.T) {
 	ctx := withSubtaskLedger(context.Background(), newSubtaskLedgerAt(time.Hour, 0, time.Now()))
 
 	fp.observeSubtaskOverrun(ctx, &task, &subtask, 123, "pentester", 900)
-	require.Len(t, sink.events, 1, "a subtask created long before the first observation emits at once")
+	assert.Empty(t, sink.events, "a subtask created long before its real start must not emit at once")
+}
+
+func TestObserveSubtaskOverrun_DetailCarriesSubtaskAndQueue(t *testing.T) {
+	sink := &harnessEventFakeSink{}
+	start := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	created := start.Add(-time.Hour)
+	fp := &flowProvider{
+		flowID:        42,
+		harnessEvents: sink,
+		db: observerSubtaskQuerier{subtask: database.Subtask{
+			ID:        9,
+			CreatedAt: sql.NullTime{Time: created, Valid: true},
+		}},
+	}
+	task, subtask := int64(7), int64(9)
+	ctx := withSubtaskLedger(context.Background(), newSubtaskLedgerAt(time.Hour, 0, start))
+
+	fp.observeSubtaskOverrunAt(ctx, &task, &subtask, 123, "pentester", 900, start.Add(1800*time.Second))
+	require.Len(t, sink.events, 1)
+	var detail map[string]any
+	require.NoError(t, json.Unmarshal(sink.events[0].Detail, &detail))
+	assert.Equal(t, float64(9), detail["subtask_id"])
+	assert.Equal(t, float64(1800), detail["elapsed_seconds"])
+	assert.Equal(t, start.UTC().Format(time.RFC3339), detail["started_at"])
+	assert.Equal(t, created.UTC().Format(time.RFC3339), detail["created_at"])
+	assert.Equal(t, float64(3600), detail["queued_seconds"])
 }
 
 func TestObserveSubtaskOverrun_IgnoresMissingSubtaskOrBudget(t *testing.T) {
@@ -193,8 +221,8 @@ func TestObserveSubtaskOverrun_IgnoresMissingSubtaskOrBudget(t *testing.T) {
 	now := time.Now()
 	ctx := withSubtaskLedger(context.Background(), newSubtaskLedgerAt(time.Hour, 0, now))
 
-	fp.observeSubtaskOverrunAt(ctx, &task, nil, 1, "pentester", 900, time.Time{}, now)
-	fp.observeSubtaskOverrunAt(ctx, &task, &subtask, 1, "pentester", 0, time.Time{}, now)
+	fp.observeSubtaskOverrunAt(ctx, &task, nil, 1, "pentester", 900, now)
+	fp.observeSubtaskOverrunAt(ctx, &task, &subtask, 1, "pentester", 0, now)
 	assert.Empty(t, sink.events)
 }
 
