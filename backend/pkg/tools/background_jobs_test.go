@@ -282,10 +282,10 @@ func TestBackgroundJobs_RegistryDropsTheOldestFinishedJobWhenExceedingTheBound(t
 
 func TestTerminal_BackgroundJobCommandWrapsTheCommandWithTimeoutAndNice(t *testing.T) {
 	assert.Equal(t,
-		"timeout 90s nice -n 10 bash -o pipefail -c 'hydra -l admin -P rockyou.txt ssh://10.0.0.1'",
+		"timeout 90s nice -n 10 bash -o pipefail -c 'hydra -l admin -P rockyou.txt ssh://10.0.0.1' < /dev/null",
 		backgroundJobCommand("hydra -l admin -P rockyou.txt ssh://10.0.0.1", 90*time.Second))
 	assert.Equal(t,
-		"timeout 1s nice -n 10 bash -o pipefail -c 'john --wordlist='\\''wl'\\'' h'",
+		"timeout 1s nice -n 10 bash -o pipefail -c 'john --wordlist='\\''wl'\\'' h' < /dev/null",
 		backgroundJobCommand("john --wordlist='wl' h", 0),
 		"a sub-second TTL still yields a valid timeout and single quotes survive")
 }
