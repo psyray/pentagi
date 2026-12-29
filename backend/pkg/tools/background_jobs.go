@@ -538,13 +538,19 @@ func backgroundJobDefaultOutputPath(id string) string {
 // backgroundJobCommand wraps a tracked command so the OS enforces the TTL and
 // cracking yields CPU to the rest of the sandbox. The timeout is the same value
 // the registry caps, so the job cannot outlive it.
+//
+// Stdin is redirected from /dev/null because GNU timeout runs the wrapped
+// command in its own process group: detached jobs keep the exec TTY, and a tool
+// that touches the terminal (hashcat's interactive console calls tcsetattr on
+// stdin) gets SIGTTIN/SIGTTOU as a background group and stops silently. A
+// detached job never needs terminal input.
 func backgroundJobCommand(command string, ttl time.Duration) string {
 	seconds := int(ttl.Seconds())
 	if seconds < 1 {
 		seconds = 1
 	}
 
-	return fmt.Sprintf("timeout %ds nice -n 10 bash -o pipefail -c %s", seconds, shellSingleQuote(command))
+	return fmt.Sprintf("timeout %ds nice -n 10 bash -o pipefail -c %s < /dev/null", seconds, shellSingleQuote(command))
 }
 
 // Start registers a detached long-running command and returns a snapshot of the
