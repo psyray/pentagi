@@ -577,6 +577,19 @@ func (l *SubtaskLedger) SetObserver(observer *progressWatchdog) {
 	l.observer = observer
 }
 
+// Started returns the time the subtask execution actually started, or zero
+// when it is unknown.
+func (l *SubtaskLedger) Started() time.Time {
+	if l == nil {
+		return time.Time{}
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.started
+}
+
 // OverrunStart returns the recorded overrun anchor, or zero when none yet.
 func (l *SubtaskLedger) OverrunStart() time.Time {
 	if l == nil {
