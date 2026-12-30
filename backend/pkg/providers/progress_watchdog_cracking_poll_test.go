@@ -33,6 +33,11 @@ func TestIsCrackingPollCommand(t *testing.T) {
 		`{"input":"john --wordlist=/work/wordlists/rockyou.txt --format=Raw-SHA256 all5u.hash"}`,
 		`{"input":"hashcat -m 10900 --potfile-path /work/results/hashcat.potfile hash.txt /work/wordlists/rockyou.txt"}`,
 		`{"input":"nmap -p 80 10.0.0.1"}`,
+		// Campagne 74 (Codify 273) : un lancement pipe a `tail` ou precede d'un `ps`
+		// reste un lancement.
+		`{"input":"cd /work/results && time hashcat -m 3200 -a 0 --quiet --potfile-path test.pot joshua.bcrypt.hash top2k.txt 2>&1 | tail -20; cat test.pot"}`,
+		`{"input":"timeout 40 hashcat -m 3200 -b --quiet 2>&1 | tail -5"}`,
+		`{"input":"ps aux | grep hashcat; hashcat -m 3200 -a 0 --potfile-path joshua.pot joshua.bcrypt.hash cand1.txt"}`,
 	}
 	for _, args := range launchCases {
 		assert.False(t, isCrackingPollCommand(tools.TerminalToolName, []byte(args)), args)

@@ -1579,6 +1579,13 @@ var (
 	// log. Unlike the anchored generic polling regex it also matches when the
 	// command is wrapped (for example inside a remote command helper).
 	watchdogCrackingPollRe = regexp.MustCompile(`(?i)(?:\bhashcat\b[^\n]*(?:--show\b|--status\b|--left\b))|(?:\bjohn\b[^\n]*--show\b)|(?:\b(?:cat|grep|head|tail|less|wc|ls)\b[^\n]*(?:potfile\b|\.pot\b|(?:hashcat|john)[^\n]*\.log\b))|(?:\b(?:pgrep|ps|pstree|watch|sleep|kill\s+-0|tail)\b[^\n]*\b(?:hashcat|john)\b)|(?:\b(?:hashcat|john)\b[^\n]*\b(?:pgrep|ps|pstree|watch|sleep|tail)\b)`)
+	// watchdogCrackingLaunchRe matches a real cracker invocation (hash type,
+	// attack mode, benchmark, wordlist) so a launch piped to `tail` or preceded
+	// by a `ps` is not misclassified as polling (Codify 273, campagne 74).
+	watchdogCrackingLaunchRe = regexp.MustCompile(`(?i)(?:\bhashcat\b[^\n]*(?:\s-m\s|\s-m[0-9]|\s--hash-type\b|\s-a\s|\s--attack-mode\b|\s-b\b|\s--benchmark\b))|(?:\bjohn\b[^\n]*(?:--wordlist\b|\s-w\s|\s-w=))`)
+	// watchdogCrackingPollFlagsRe lists the read-only flags that always keep a
+	// hashcat/john call in the polling category.
+	watchdogCrackingPollFlagsRe = regexp.MustCompile(`(?i)(?:--show\b|--status\b|--left\b|--keyspace\b|--total-candidates\b|--restore\b|--version\b|--help\b|\s-I\b)`)
 	// watchdogCredentialAttackRe matches command lines that run a
 	// credential-attack or password-cracking tool. Content-discovery wordlist
 	// tools (ffuf, gobuster, wfuzz) and plain -w flags are deliberately excluded:
@@ -1912,7 +1919,11 @@ func isCrackingPollCommand(name string, args []byte) bool {
 		return false
 	}
 
-	return watchdogCrackingPollRe.MatchString(toolArgsText(args))
+	text := toolArgsText(args)
+	if watchdogCrackingLaunchRe.MatchString(text) && !watchdogCrackingPollFlagsRe.MatchString(text) {
+		return false
+	}
+	return watchdogCrackingPollRe.MatchString(text)
 }
 
 // isCredentialAttackCommand reports whether a terminal call runs a
