@@ -284,6 +284,17 @@ func isProgressEvidenceClass(class string) bool {
 	return true
 }
 
+// isWeakProgressEvidenceClass reports whether an evidence class is a weak,
+// observational progress signal: it proves the agent is driving a session but
+// not that the engagement advanced. Such a class may still re-arm the evidence
+// cadence, but only a bounded number of times so an endless interactive loop
+// still escalates.
+func isWeakProgressEvidenceClass(class string) bool {
+	lower := strings.ToLower(strings.TrimSpace(class))
+
+	return lower == "interactive-session-progress" || strings.HasPrefix(lower, "interactive-session")
+}
+
 // artifactProgressPath returns the explicit artifact path of a file tool call
 // or a terminal output_file. It only trusts the parsed arguments, never the
 // result text.

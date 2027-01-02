@@ -1510,13 +1510,22 @@ const (
 )
 
 const (
-	watchdogMaxNudges            = 3
-	watchdogMaxAdvisories        = 3
-	watchdogMaxExtensions        = 1
-	watchdogMaxPollingStreak     = 8
-	watchdogCrackingPollNudge    = 4
-	watchdogCrackingPollAdvisory = 8
-	watchdogCrackingPollDeadEnd  = 12
+	watchdogMaxNudges             = 3
+	watchdogMaxAdvisories         = 3
+	watchdogMaxExtensions         = 1
+	watchdogMaxPollingStreak      = 8
+	watchdogCrackingPollNudge     = 4
+	watchdogCrackingPollAdvisory  = 8
+	watchdogCrackingPollDeadEnd   = 12
+	watchdogMaxWeakProgressRearms = 3
+)
+
+// Access-without-flag recap: once an access (a shell identity fact, a credential
+// or a session) is observed, the subtask gets this many calls or this much time
+// to produce an objective proof (a flag) before one recap advisory is raised.
+const (
+	watchdogAccessLoopCalls    = 60
+	watchdogAccessLoopDuration = 20 * time.Minute
 )
 
 // Evidence cadence thresholds (P4.1): a target-facing subtask that produces no
@@ -1675,6 +1684,18 @@ type progressWatchdog struct {
 	evidenceNudgeCalls    int
 	evidenceAdvisoryCalls int
 	evidenceDeadEndCalls  int
+	// Weak (interactive session) progress re-arms are bounded so a long
+	// interactive loop still reaches the evidence escalation cadence.
+	weakProgressRearms int
+	weakProgressTotal  int
+	// Access-without-flag recap: once an access is observed, callsSinceAccess
+	// counts observed calls until an objective proof (flag) appears; a single
+	// recap advisory is raised past the threshold. markProgress never resets these.
+	accessObserved         bool
+	accessAt               time.Time
+	callsSinceAccess       int
+	accessFlagSeen         bool
+	accessLoopAdvisorySent bool
 }
 
 // extractTargets pulls IPv4 addresses, URL hosts and known hostnames out of the
@@ -2018,6 +2039,11 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 
 	// P4.1: every observed call is evidence-free until observeEvidence clears it.
 	w.callsSinceEvidence++
+	// Access-without-flag recap: count calls since an access was observed until an
+	// objective proof (flag) appears. markProgress never resets this counter.
+	if w.accessObserved && !w.accessFlagSeen {
+		w.callsSinceAccess++
+	}
 
 	if !expectsTarget {
 		if newArtifact {
@@ -2051,6 +2077,13 @@ func (w *progressWatchdog) observe(name string, args []byte, now time.Time) watc
 		w.lastTriggerReason = "credential_attack"
 
 		return w.nextAction()
+	}
+
+	// Access-without-flag recap is checked before the generic evidence cadence so
+	// the access-specific advisory is not pre-empted by the no_evidence advisory
+	// at the same call threshold.
+	if action := w.accessEscalation(now); action != watchdogContinue {
+		return action
 	}
 
 	if expectsTarget {
@@ -2100,7 +2133,9 @@ func (w *progressWatchdog) observeEvidence(signal subtaskProgressSignal, result 
 		return false
 	}
 
-	fresh := false
+	strongFresh := false
+	weakFresh := false
+	weakFingerprint := ""
 	credentialFresh := false
 	switch signal.Kind {
 	case progressSignalKindEvidence, progressSignalKindCredential:
@@ -2108,14 +2143,21 @@ func (w *progressWatchdog) observeEvidence(signal subtaskProgressSignal, result 
 		// generic classes (negative-result, recon-probe-output, command output,
 		// report, ...) stay telemetry and never reset the evidence counter.
 		if signal.Fingerprint != "" && signal.Fingerprint != w.lastEvidenceFingerprint && isProgressEvidenceClass(signal.Class) {
-			w.lastEvidenceFingerprint = signal.Fingerprint
-			fresh = true
-			credentialFresh = signal.Kind == progressSignalKindCredential
+			if isWeakProgressEvidenceClass(signal.Class) {
+				weakFresh = true
+				weakFingerprint = signal.Fingerprint
+			} else {
+				w.lastEvidenceFingerprint = signal.Fingerprint
+				strongFresh = true
+				credentialFresh = signal.Kind == progressSignalKindCredential
+			}
 		}
 	}
 	// P4.22: only a target-facing observation may contribute target facts. A web
 	// search page or a local file read is not a target observation even when it
 	// echoes a hostname, a port or a hex token.
+	accessFact := false
+	flagFact := false
 	if w.signalFactsAllowed(signal, result) {
 		for _, fact := range targetFacts(result) {
 			if w.seenFacts == nil {
@@ -2123,13 +2165,59 @@ func (w *progressWatchdog) observeEvidence(signal subtaskProgressSignal, result 
 			}
 			if _, ok := w.seenFacts[fact]; !ok {
 				w.seenFacts[fact] = struct{}{}
-				fresh = true
+				strongFresh = true
+				switch {
+				case strings.HasPrefix(fact, "uid:"):
+					accessFact = true
+				case strings.HasPrefix(fact, "flag:"):
+					flagFact = true
+				}
 			}
 		}
 	}
-	if !fresh {
+	if !strongFresh && !weakFresh {
 		return false
 	}
+
+	// A weak-only fresh signal (an interactive session screen change) must not
+	// reset the escalation budget the way strong proof does. It re-arms the
+	// evidence window only a bounded number of times so an endless interactive
+	// loop still escalates to a nudge, an advisory and a dead end.
+	if !strongFresh {
+		w.lastEvidenceFingerprint = weakFingerprint
+		w.weakProgressTotal++
+		if w.weakProgressRearms >= watchdogMaxWeakProgressRearms {
+			return false
+		}
+		w.weakProgressRearms++
+		w.evidenceSinceTrigger = true
+		w.callsSinceEvidence = 0
+
+		return true
+	}
+
+	if weakFresh {
+		// A fresh weak fingerprint observed alongside strong proof still advances
+		// the dedupe marker without counting as strong evidence.
+		w.lastEvidenceFingerprint = weakFingerprint
+	}
+
+	// Access-without-flag tracking: access is a fresh shell identity fact, a
+	// credential/session evidence class or an explicit credential evidence; proof
+	// is a flag fact or a flag evidence class. First access starts the loop window.
+	accessSeen := accessFact || isCredentialProgressClass(signal.Class)
+	flagSeen := flagFact || strings.Contains(strings.ToLower(strings.TrimSpace(signal.Class)), "flag")
+	if accessSeen && !w.accessObserved {
+		w.accessObserved = true
+		w.accessAt = time.Now()
+		w.callsSinceAccess = 0
+		w.accessFlagSeen = false
+	}
+	if flagSeen {
+		w.accessFlagSeen = true
+		w.callsSinceAccess = 0
+	}
+
 	if credentialFresh && !w.capabilityHintSent {
 		w.capabilityHintPending = true
 	}
@@ -2260,6 +2348,30 @@ func (w *progressWatchdog) evidenceEscalation() watchdogAction {
 	return action
 }
 
+// accessEscalation raises one recap advisory when an access was observed but no
+// objective proof followed within the call or time budget. It shares the advisory
+// budget with the evidence cadence, never forces a dead end by itself, and fires
+// at most once per subtask.
+func (w *progressWatchdog) accessEscalation(now time.Time) watchdogAction {
+	if !w.accessObserved || w.accessFlagSeen || w.accessLoopAdvisorySent {
+		return watchdogContinue
+	}
+	callsReached := w.callsSinceAccess >= watchdogAccessLoopCalls
+	timeReached := !w.accessAt.IsZero() && now.Sub(w.accessAt) >= watchdogAccessLoopDuration
+	if !callsReached && !timeReached {
+		return watchdogContinue
+	}
+	if !w.adviserEnabled || w.advisories >= watchdogMaxAdvisories {
+		return watchdogContinue
+	}
+	w.advisories++
+	w.accessLoopAdvisorySent = true
+	w.lastTriggerReason = "access_without_flag"
+	w.lastTriggerCalls = w.callsSinceAccess
+
+	return watchdogAdvisory
+}
+
 // observeResult records a tool result fingerprint. For a subtask that does not
 // interact with a declared target, a genuinely new output is progress and
 // re-arms the stall window. Repeated identical output never counts. Once the
@@ -2315,6 +2427,9 @@ func (w *progressWatchdog) grantExtension(newHypothesis bool) bool {
 	}
 	w.extensions++
 	w.callsSinceEvidence = 0
+	// A granted extension is a fresh bounded attempt, so restart the access loop
+	// call counter too. The one-shot recap flag is kept: the advisory fires once.
+	w.callsSinceAccess = 0
 	w.crackingPollCount = 0
 	w.crackingPollStage = 0
 	if w.triggerHadEvidence {
@@ -2508,6 +2623,10 @@ func (w *progressWatchdog) advisoryFacts(now time.Time) string {
 
 	if w.lastTriggerReason == "no_evidence" {
 		return fmt.Sprintf("An agent has spent %d tool calls in subtask %q (type %s) without new evidence or a new target fact (no new uid, host/port, service, secret, flag or structured evidence). Elapsed %s, planned budget %s. Recent activity: %s. Assess whether a concrete new hypothesis remains; if the current approach is a rabbit hole with no new hypothesis, answer ABORT.", w.lastTriggerCalls, w.title, w.typeOrUnspecified(), elapsed, budget, w.recentSummary())
+	}
+
+	if w.lastTriggerReason == "access_without_flag" {
+		return fmt.Sprintf("An agent obtained access in subtask %q (type %s), but no objective proof (flag or confirmed objective) followed in %d tool calls. Elapsed %s, planned budget %s. Recent activity: %s. The access is not the objective: ask the agent to state the objective location or required identity and one concrete next hypothesis, or answer ABORT if none remains.", w.title, w.typeOrUnspecified(), w.lastTriggerCalls, elapsed, budget, w.recentSummary())
 	}
 
 	if !w.expectsTarget() {

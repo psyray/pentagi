@@ -2,6 +2,7 @@ package providers
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -281,16 +282,34 @@ func TestProgressWatchdog_InteractiveGUIProgressRearmsCadence(t *testing.T) {
 	assert.Equal(t, progressSignalKindEvidence, signal.Kind, "GUI progress is a progress signal")
 	assert.Equal(t, "interactive-session-progress", signal.Class)
 	require.True(t, isProgressEvidenceClass(signal.Class))
+	require.True(t, isWeakProgressEvidenceClass(signal.Class))
 
 	w := testWatchdog()
-	require.True(t, w.observeEvidence(signal, "Sign in\nKioskUser0"))
+	require.True(t, w.observeEvidence(signal, "Sign in\nKioskUser0"), "the first weak screen state re-arms")
 	// The same screen state does not re-arm: a stuck loop still reaches the cadence.
 	require.False(t, w.observeEvidence(signal, "Sign in\nKioskUser0"))
-	// A new screen state re-arms the evidence window.
+	assert.Equal(t, 0, w.evidenceTotal, "weak progress never counts as strong evidence")
+	assert.Equal(t, 1, w.weakProgressRearms)
+	assert.Equal(t, 1, w.weakProgressTotal)
+
+	// A new screen state re-arms, but only up to the bounded re-arm cap.
 	next, ok := toolProgressSignal(tools.TerminalToolName, args, "Desktop\nC:\\Users\\KioskUser0")
 	require.True(t, ok)
 	require.True(t, w.observeEvidence(next, "Desktop\nC:\\Users\\KioskUser0"))
-	assert.Equal(t, 2, w.evidenceTotal)
+	assert.Equal(t, 2, w.weakProgressRearms)
+	assert.Equal(t, 2, w.weakProgressTotal)
+
+	third, ok := toolProgressSignal(tools.TerminalToolName, args, "File Explorer\nWindow 3")
+	require.True(t, ok)
+	require.True(t, w.observeEvidence(third, "File Explorer\nWindow 3"))
+	assert.Equal(t, watchdogMaxWeakProgressRearms, w.weakProgressRearms)
+
+	fourth, ok := toolProgressSignal(tools.TerminalToolName, args, "Terminal\nWindow 4")
+	require.True(t, ok)
+	require.False(t, w.observeEvidence(fourth, "Terminal\nWindow 4"), "over the cap a weak screen state no longer re-arms")
+	assert.Equal(t, watchdogMaxWeakProgressRearms, w.weakProgressRearms, "the re-arm counter is capped")
+	assert.Equal(t, 4, w.weakProgressTotal, "weak observations keep being counted as telemetry")
+	assert.Equal(t, 0, w.evidenceTotal)
 
 	// A plain python import is not GUI progress.
 	py := json.RawMessage(`{"input":"python3 -c \"import json; print(1)\""}`)
@@ -301,6 +320,32 @@ func TestProgressWatchdog_InteractiveGUIProgressRearmsCadence(t *testing.T) {
 	// An empty result is not progress either.
 	_, ok = toolProgressSignal(tools.TerminalToolName, args, " ")
 	require.False(t, ok)
+}
+
+func TestProgressWatchdog_InteractiveLoopEscalatesAfterWeakRearms(t *testing.T) {
+	t.Parallel()
+
+	// A long interactive loop with a new screen fingerprint on every call used to
+	// reset the evidence budget on every call. With bounded weak re-arms the
+	// escalation cadence still kicks in and reaches nudge then advisory.
+	args := json.RawMessage(`{"input":"export DISPLAY=:99; xdotool key Return; scrot -o /work/results/s2.png; tesseract /work/results/s2.png stdout"}`)
+	w := testWatchdog()
+	w.stallCalls = 1000
+	w.repeatLimit = 1000
+
+	actions := make([]watchdogAction, 0, 100)
+	for i := 0; i < 100; i++ {
+		result := fmt.Sprintf("screen state %d with fresh content", i)
+		signal, ok := toolProgressSignal(tools.TerminalToolName, args, result)
+		require.True(t, ok)
+		w.observeEvidence(signal, result)
+		actions = append(actions, w.observe(tools.TerminalToolName, args, w.anchor.Add(time.Duration(i)*time.Second)))
+	}
+
+	assert.Equal(t, watchdogMaxWeakProgressRearms, w.weakProgressRearms, "only the bounded re-arms reset the window")
+	assert.GreaterOrEqual(t, countActions(actions, watchdogNudge), 1, "a long interactive loop reaches a nudge")
+	assert.GreaterOrEqual(t, countActions(actions, watchdogAdvisory), 1, "a long interactive loop reaches an advisory")
+	assert.Equal(t, 0, w.evidenceTotal, "weak progress never counts as strong evidence")
 }
 
 func TestProgressWatchdog_TargetFactsNeedTargetFacingOutput(t *testing.T) {
