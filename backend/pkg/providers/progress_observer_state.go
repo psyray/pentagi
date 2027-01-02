@@ -60,6 +60,14 @@ type progressObserverState struct {
 	EvidenceDeadEndCalls    int      `json:"evidence_dead_end_calls,omitempty"`
 	CapabilityHintPending   bool     `json:"capability_hint_pending,omitempty"`
 	CapabilityHintSent      bool     `json:"capability_hint_sent,omitempty"`
+
+	WeakProgressRearms     int       `json:"weak_progress_rearms,omitempty"`
+	WeakProgressTotal      int       `json:"weak_progress_total,omitempty"`
+	AccessObserved         bool      `json:"access_observed,omitempty"`
+	AccessAt               time.Time `json:"access_at,omitempty"`
+	CallsSinceAccess       int       `json:"calls_since_access,omitempty"`
+	AccessFlagSeen         bool      `json:"access_flag_seen,omitempty"`
+	AccessLoopAdvisorySent bool      `json:"access_loop_advisory_sent,omitempty"`
 }
 
 // snapshotState captures a deep copy of the watchdog. A nil watchdog yields a
@@ -120,6 +128,13 @@ func (w *progressWatchdog) snapshotState() progressObserverState {
 		EvidenceDeadEndCalls:    w.evidenceDeadEndCalls,
 		CapabilityHintPending:   w.capabilityHintPending,
 		CapabilityHintSent:      w.capabilityHintSent,
+		WeakProgressRearms:      w.weakProgressRearms,
+		WeakProgressTotal:       w.weakProgressTotal,
+		AccessObserved:          w.accessObserved,
+		AccessAt:                w.accessAt,
+		CallsSinceAccess:        w.callsSinceAccess,
+		AccessFlagSeen:          w.accessFlagSeen,
+		AccessLoopAdvisorySent:  w.accessLoopAdvisorySent,
 	}
 }
 
@@ -180,6 +195,13 @@ func (w *progressWatchdog) restoreState(state progressObserverState) {
 	w.evidenceDeadEndCalls = state.EvidenceDeadEndCalls
 	w.capabilityHintPending = state.CapabilityHintPending
 	w.capabilityHintSent = state.CapabilityHintSent
+	w.weakProgressRearms = state.WeakProgressRearms
+	w.weakProgressTotal = state.WeakProgressTotal
+	w.accessObserved = state.AccessObserved
+	w.accessAt = state.AccessAt
+	w.callsSinceAccess = state.CallsSinceAccess
+	w.accessFlagSeen = state.AccessFlagSeen
+	w.accessLoopAdvisorySent = state.AccessLoopAdvisorySent
 }
 
 // newProgressWatchdogFromState rebuilds a watchdog from a persisted snapshot.
